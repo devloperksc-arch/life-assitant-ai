@@ -4,29 +4,33 @@
 // ============================================================
 
 const BUILD_ID = '__BUILD_ID__';
-const CACHE_NAME = `tadashi-shell-${BUILD_ID}`;
+const CACHE_NAME = `tadashi-shell-${BUILD_ID}-v5.23`;
 
 const PRECACHE_ASSETS = [
   './',
   './index.html',
   './css/tailwind.css',
-  './js/data.js?v=5.8',
-  './js/db.js?v=5.8',
-  './js/utils.js?v=5.8',
-  './js/lib/ai.js?v=5.8',
-  './js/lib/voice.js?v=5.8',
-  './js/domain-pages.js?v=5.8',
-  './js/assistant/reactor-ui.js?v=5.8',
-  './js/assistant/ai-router.js?v=5.8',
-  './js/assistant/scheduler.js?v=5.8',
-  './js/assistant/sync-engine.js?v=5.8',
-  './js/assistant/memory.js?v=5.8',
-  './js/assistant/skill-runtime.js?v=5.8',
-  './js/assistant/tool-registry.js?v=5.8',
+  './js/data.js',
+  './js/db.js',
+  './js/utils.js',
+  './js/lib/ai.js',
+  './js/lib/voice.js',
+  './js/domain-pages.js',
+  './js/assistant/reactor-ui.js',
+  './js/assistant/ai-router.js',
+  './js/assistant/scheduler.js',
+  './js/assistant/sync-engine.js',
+  './js/assistant/memory.js',
+  './js/assistant/skill-runtime.js',
+  './js/assistant/tool-registry.js',
+  './js/assistant/connectors.js',
+  './js/assistant/pc-vault.js',
+  './js/assistant/update-engine.js',
   './manifest.json',
   './assets/icon-192.png',
   './assets/icon-512.png',
-  './favicon.svg'
+  './favicon.svg',
+  './favicon.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -55,53 +59,71 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
 
-  // Pass-through for AI / gateway / backend endpoints
+  // Pass-through for AI / gateway / backend / local Ollama & Whisper endpoints
   if (
-    url.hostname === '127.0.0.1' ||
-    url.hostname === 'localhost' ||
+    url.pathname.startsWith('/api/') ||
     url.pathname.includes('/v1/') ||
     url.pathname.includes('/sync/') ||
     url.pathname.includes('/auth/') ||
-    url.hostname.includes('googleapis.com')
+    url.pathname === '/health' ||
+    url.hostname.includes('googleapis.com') ||
+    url.port === '11434' ||
+    url.port === '11435'
   ) {
     return;
   }
 
-  // Network-first for navigation and HTML documents
+  // Only handle same-origin assets & app shell offline
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Navigation and HTML documents: honor live patches, else network-first with offline cache fallback
   if (event.request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname === '/') {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        })
-        .catch(() => {
-          return caches.match(event.request).then((cached) => {
-            return cached || caches.match('./index.html');
+      caches.match(event.request, { ignoreSearch: true }).then((cached) => {
+        if (cached && cached.headers.get('X-Tadashi-Live-Patch')) {
+          return cached;
+        }
+        return fetch(event.request)
+          .then((response) => {
+            if (response && response.status === 200) {
+              const clone = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname === '/' ? './index.html' : url.pathname, clone));
+            }
+            return response;
+          })
+          .catch(() => {
+            return cached || caches.match('./index.html', { ignoreSearch: true });
           });
-        })
+      })
     );
     return;
   }
 
-  // Cache-first for static assets
+  // Static assets: honor Update Center live patches first, else network-first with offline cache fallback
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) return cachedResponse;
+    caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
+      if (cachedResponse && cachedResponse.headers.get('X-Tadashi-Live-Patch')) {
+        return cachedResponse;
+      }
+
       return fetch(event.request).then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          caches.open(CACHE_NAME).then((cache) => cache.put(url.pathname, clone));
         }
         return response;
-      }).catch(() => {
-        return cachedResponse;
-      });
+      }).catch(() => cachedResponse);
     })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (!event.data) return;
+  if (event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 // Push notification event listener
@@ -109,7 +131,7 @@ self.addEventListener('push', (event) => {
   let data = { title: 'TADASHI Notification', body: 'New LifeOS update.' };
   try {
     data = event.data ? event.data.json() : data;
-  } catch(e) {}
+  } catch (e) { }
 
   event.waitUntil(
     self.registration.showNotification(data.title, {

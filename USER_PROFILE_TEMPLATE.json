@@ -1,46 +1,103 @@
 {
   "user": {
-    "name": "Krishna",
-    "nickname": "Krishna",
-    "role": "Computer Science & Engineering",
-    "city": "New Delhi",
+    "name": "",
+    "nickname": "",
+    "dobOrAge": "",
+    "city": "",
     "timezone": "Asia/Kolkata",
-    "motto": "Build relentless systems, master core fundamentals."
+    "role": "",
+    "motto": ""
   },
-  "rhythm": {
-    "wakeUpTime": "07:00",
-    "sleepTime": "23:30",
-    "focusWindow": "09:00 - 13:00",
-    "workoutTime": "18:00 - 19:30"
+  "aiAndVoice": {
+    "tone": "tactical_concise",
+    "replyLength": "concise",
+    "autoSpeakReplies": true,
+    "preferredVoice": "",
+    "preferredProvider": "gemini",
+    "privacyMode": "cloud_allowed",
+    "neverMentionTopics": []
   },
-  "goals": [
-    { "title": "Score 9.0+ CGPA this Semester", "category": "Academic", "target": "Dec 2026", "progress": 45 },
-    { "title": "Hit 80kg Bench & 120kg Deadlift", "category": "Fitness", "target": "Jan 2027", "progress": 60 },
-    { "title": "Build & Deploy 3 Production Full-Stack Systems", "category": "Career", "target": "Feb 2027", "progress": 30 }
-  ],
+  "schedule": {
+    "wakeUpTime": "",
+    "sleepTime": "",
+    "sleepTargetHours": 7.5,
+    "focusWindow": "",
+    "workoutWindow": "",
+    "mealWindows": { "breakfast": "", "lunch": "", "dinner": "" },
+    "fixedWeeklyCommitments": [],
+    "upcomingEvents": []
+  },
+  "tasks": [],
+  "goals": [],
+  "study": {
+    "subjects": [],
+    "assignments": [],
+    "skills": [],
+    "dailyStudyHoursTarget": 0
+  },
   "fitness": {
-    "modality": "Weightlifting & Zone 2 Cardio",
-    "weeklyGoal": 5,
-    "weightKg": 72.5,
-    "targetWeightKg": 75.0
+    "modality": "",
+    "weeklyGoal": 0,
+    "heightCm": 0,
+    "weightKg": 0,
+    "targetWeightKg": 0,
+    "prs": [],
+    "injuries": ""
   },
   "nutrition": {
-    "dietType": "High Protein Balanced",
-    "calorieTarget": 2400,
-    "proteinGramsTarget": 140,
-    "waterLitersTarget": 3.5
+    "dietType": "",
+    "calorieTarget": 0,
+    "proteinGramsTarget": 0,
+    "waterLitersTarget": 0,
+    "typicalMeals": [],
+    "allergies": ""
   },
   "finance": {
-    "monthlyIncomeTarget": 80000,
-    "fixedExpenses": 32000,
-    "monthlySavingsTarget": 25000
+    "currency": "INR",
+    "monthlyIncome": 0,
+    "savingsGoal": 0,
+    "budgets": [],
+    "focus": ""
   },
-  "relationships": [
-    { "name": "Mom", "relation": "Family", "cadence": "Daily evening call" },
-    { "name": "Dad", "relation": "Family", "cadence": "Alternate days call" }
-  ],
-  "habits": {
-    "toBuild": ["Morning 500ml hydration", "90-minute deep study block before noon", "10-minute nightly review"],
-    "toBreak": ["Late-night phone scrolling", "Skipping post-workout stretching"]
+  "wellbeing": {
+    "sleepTargetHours": 7.5,
+    "stressors": [],
+    "preferredBreaks": [],
+    "dailyCheckInPrompt": true
+  },
+  "shopping": {
+    "regularGroceries": [],
+    "buySoon": [],
+    "wishlist": []
+  },
+  "relationships": [],
+  "homeModule": {
+    "livingSetup": "",
+    "chores": [],
+    "utilities": []
+  },
+  "vehicle": null,
+  "travel": {
+    "trips": []
+  },
+  "entertainment": [],
+  "documents": [],
+  "knowledge": {
+    "topics": [],
+    "initialNotes": []
+  },
+  "routines": {
+    "morning": [],
+    "night": [],
+    "habitsToBuild": [],
+    "habitsToBreak": [],
+    "minimumBaseline": ""
+  },
+  "digitalLife": {
+    "subscriptions": [],
+    "desiredConnectors": []
+  },
+  "analytics": {
+    "topWeeklyMetrics": []
   }
 }

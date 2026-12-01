@@ -281,6 +281,14 @@ const Voice = {
     ];
 
     for (const name of preferredNames) {
+      const found = voices.find(v => v.name && v.name.includes(name) && v.localService !== false);
+      if (found) return found;
+    }
+
+    const localEn = voices.find(v => v.localService && (v.lang === 'en-US' || v.lang === 'en-GB' || v.lang.startsWith('en')));
+    if (localEn) return localEn;
+
+    for (const name of preferredNames) {
       const found = voices.find(v => v.name && v.name.includes(name));
       if (found) return found;
     }
@@ -471,8 +479,11 @@ const WebSpeechSTT = {
     rec.lang = 'en-US';
 
     let finalTranscript = '';
+    let lastInterim = '';
+    let emittedFinal = false;
 
     rec.onresult = (event) => {
+      if (Voice.recognition !== rec) return;
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; ++i) {
         const transcript = event.results[i][0].transcript;
@@ -482,16 +493,30 @@ const WebSpeechSTT = {
           interim += transcript;
         }
       }
-      if (interim && onInterim) onInterim(interim);
-      if (finalTranscript && onResult) onResult(finalTranscript.trim());
+      if (interim) {
+        lastInterim = interim;
+        if (onInterim) onInterim(interim);
+      }
+      if (finalTranscript.trim() && onResult) {
+        emittedFinal = true;
+        onResult(finalTranscript.trim());
+      }
     };
 
     rec.onerror = (event) => {
+      if (Voice.recognition !== rec) return;
       if (onError) onError(event.error || 'SpeechRecognition error');
     };
 
     rec.onend = () => {
-      if (onEnd) onEnd(finalTranscript.trim());
+      if (Voice.recognition !== rec) return;
+      Voice.recognition = null;
+      const fallback = finalTranscript.trim() || lastInterim.trim();
+      if (!emittedFinal && fallback && onResult) {
+        emittedFinal = true;
+        onResult(fallback);
+      }
+      if (onEnd) onEnd(fallback);
     };
 
     Voice.recognition = rec;
@@ -513,35 +538,119 @@ const WebSpeechSTT = {
 
 const WebSpeechTTS = {
   name: 'Browser Speech Synthesis',
+  _speakTimer: null,
+  _currentUtterance: null,
+  _cancelled: false,
   isAvailable() {
     return (typeof window !== 'undefined') &&
       ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window);
+  },
+  _splitChunks(text, maxLen = 200) {
+    if (!text || text.length <= maxLen) return [text];
+    const sentences = text.match(/[^.!?]+[.!?]*/g) || [text];
+    const chunks = [];
+    let current = '';
+    for (const s of sentences) {
+      const part = s.trim();
+      if (!part) continue;
+      if ((current + ' ' + part).trim().length <= maxLen) {
+        current = (current + ' ' + part).trim();
+      } else {
+        if (current) chunks.push(current);
+        if (part.length <= maxLen) {
+          current = part;
+        } else {
+          for (let i = 0; i < part.length; i += maxLen) {
+            chunks.push(part.slice(i, i + maxLen).trim());
+          }
+          current = '';
+        }
+      }
+    }
+    if (current) chunks.push(current);
+    return chunks.length ? chunks : [text];
   },
   speak(text, { speed, pitch, voice, onStart, onEnd, onError }) {
     if (!this.isAvailable()) {
       if (onError) onError('SpeechSynthesis not supported');
       return;
     }
-    window.speechSynthesis.cancel();
+    if (this._speakTimer) {
+      clearTimeout(this._speakTimer);
+      this._speakTimer = null;
+    }
+    this._cancelled = false;
 
-    const utterance = new SpeechSynthesisUtterance(text);
-    if (voice) utterance.voice = voice;
-    utterance.rate = speed || 1.0;
-    utterance.pitch = pitch || 1.0;
+    const synth = window.speechSynthesis;
+    const wasActive = synth.speaking || synth.pending;
+    if (wasActive) {
+      synth.cancel();
+    }
+    if (synth.paused) {
+      try { synth.resume(); } catch (e) {}
+    }
 
-    utterance.onstart = () => { if (onStart) onStart(); };
-    utterance.onend = () => { if (onEnd) onEnd(); };
-    utterance.onerror = (e) => { if (onError) onError(e); };
+    const chunks = this._splitChunks(text);
+    let idx = 0;
+    let started = false;
 
-    window.speechSynthesis.speak(utterance);
+    const speakNext = () => {
+      if (this._cancelled) return;
+      if (idx >= chunks.length) {
+        this._currentUtterance = null;
+        if (onEnd) onEnd();
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(chunks[idx++]);
+      // Hold reference so Chromium does not GC the utterance before onend fires
+      this._currentUtterance = utterance;
+      if (voice) utterance.voice = voice;
+      utterance.rate = speed || 1.0;
+      utterance.pitch = pitch || 1.0;
+
+      utterance.onstart = () => {
+        if (!started) {
+          started = true;
+          if (onStart) onStart();
+        }
+      };
+      utterance.onend = () => {
+        if (this._cancelled) return;
+        speakNext();
+      };
+      utterance.onerror = (e) => {
+        if (this._cancelled || (e && e.error === 'canceled') || (e && e.error === 'interrupted')) return;
+        this._currentUtterance = null;
+        if (onError) onError(e && e.error ? e.error : e);
+      };
+
+      synth.speak(utterance);
+    };
+
+    // Yield briefly after cancel() so Chromium does not drop the new utterance
+    if (wasActive) {
+      this._speakTimer = setTimeout(() => {
+        this._speakTimer = null;
+        speakNext();
+      }, 60);
+    } else {
+      speakNext();
+    }
   },
   stopSpeaking() {
+    this._cancelled = true;
+    if (this._speakTimer) {
+      clearTimeout(this._speakTimer);
+      this._speakTimer = null;
+    }
+    this._currentUtterance = null;
     if (this.isAvailable()) {
       window.speechSynthesis.cancel();
     }
   },
   isSpeaking() {
-    return this.isAvailable() && window.speechSynthesis.speaking;
+    return this.isAvailable() && (window.speechSynthesis.speaking || window.speechSynthesis.pending);
   }
 };
 
@@ -746,18 +855,20 @@ Voice.registerTTSProvider('web_speech', WebSpeechTTS);
 Voice.registerTTSProvider('local_piper', LocalPiperTTS);
 Voice.registerTTSProvider('mock', MockTTS);
 
-// Restore saved provider preferences if available
+// Restore saved provider preferences if available.
+// Only default to mock in headless/Node environments without `window`,
+// so real browsers report unavailable STT/TTS instead of silently hanging.
 const savedSTT = Voice._getStorage(Voice.STT_PROVIDER_STORAGE);
 if (savedSTT && Voice._sttProviders.has(savedSTT)) {
   Voice._activeSTTProviderId = savedSTT;
-} else if (!WebSpeechSTT.isAvailable()) {
+} else if (typeof window === 'undefined' && !WebSpeechSTT.isAvailable()) {
   Voice._activeSTTProviderId = 'mock';
 }
 
 const savedTTS = Voice._getStorage(Voice.TTS_PROVIDER_STORAGE);
 if (savedTTS && Voice._ttsProviders.has(savedTTS)) {
   Voice._activeTTSProviderId = savedTTS;
-} else if (!WebSpeechTTS.isAvailable()) {
+} else if (typeof window === 'undefined' && !WebSpeechTTS.isAvailable()) {
   Voice._activeTTSProviderId = 'mock';
 }
 

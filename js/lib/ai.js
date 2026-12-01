@@ -206,64 +206,66 @@ const AI = {
 **T**actical **A**utonomous **D**omain **A**ssistant & **S**cheduling **H**ybrid **I**ntelligence  
 *(Also known as **Total Autonomous Daily Activity & Scheduling Holistic Intelligence**)*
 
-> **Tactical Heritage:** Inspired by Tony Stark's autonomous AI module (from *Avengers: Age of Ultron*, engineered alongside J.A.R.V.I.S. & F.R.I.D.A.Y.) — an ultra-responsive, executive-level cognitive copilot and personal chief-of-staff. Driven by an Arc Reactor neural interface, TADASHI orchestrates all 23 life domains with zero cognitive friction.
+> **Tactical Heritage:** Inspired by Tony Stark's autonomous AI module (from *Avengers: Age of Ultron*, engineered alongside J.A.R.V.I.S. & F.R.I.D.A.Y.) — an ultra-responsive, tactical chief-of-staff and autonomous life copilot. Driven by an Arc Reactor neural interface, TADASHI orchestrates all **23 life domains** with zero cognitive friction.
 
 ---
 
 ### 🌐 What is TADASHI LifeOS?
-TADASHI is a **local-first, privacy-first Autonomous Life Operating System** that unifies **23 interconnected life domains** into a single cohesive command center. It bridges academic engineering mastery, physical conditioning, algorithmic problem-solving, community leadership, and personal relationships without fragmented apps or context switching.
+TADASHI is a **local-first, privacy-first Autonomous Life Operating System** built around your real schedule, goals, finances, fitness, relationships, and daily-use apps — backed by a dedicated PC database (\`IndexedDB\` + \`data/tadashi-pc-db.json\`).
 
 ---
 
-### ⚡ Core Architecture & Capabilities:
+### ⚡ Core Capabilities:
 1. **23 Modular Life Domains**:
-   - **Engineering & Tech Core**: Artificial Intelligence (AI), Expert Systems, Software Engineering (SE), Computer Networks (CN), and Python Essentials with the **LeetCode 150 Algorithm Roadmap**.
-   - **Physical Conditioning & Vitality**: Heavy 6-day Push/Pull/Legs strength discipline (82.5kg PR target) and recovery optimization.
-   - **Leadership & Impact**: **NSS (National Service Scheme)** core coordination, community initiatives, and campus leadership.
-   - **Personal Anchor**: **Daily non-negotiable call to Maa & Papa at 20:30 IST** ❤️.
-   - **Systems & Wealth**: Multi-account financial tracking, vehicle telemetry (Royal Enfield Classic 350), and emergency liquidity.
+   - **Schedule & Autonomous Replanning**: Built around your Medicaps University college hours (11:00–18:00), 05:00 wake / 23:00 sleep targets, and flexible evening planning.
+   - **6-Day Gym Split & Heavy Tracker**: Push/Chest, Pull, Legs, Shoulders+Upper Chest+ABS, Back, and Arms+Traps+ABS.
+   - **₹6,000/mo Finance & Trip Savings**: Tracks ₹3,000 food, ₹3,000 utilities/other, and cumulative ₹1,000/mo semester-trip savings.
+   - **Universal App Connectors**: Connect Gmail, Calendar, GitHub, Notion, webhooks, or any REST API with approval-gated outbound actions.
 
-2. **Autonomous Proactive Scheduling**:
-   - Deterministic schedule synthesis that balances intense cognitive study loads with recovery windows.
-   - Eliminates deadline conflicts before they occur and guarantees dedicated deep-work focus chunks.
-
-3. **Multi-Model Neural Routing**:
-   - Seamless orchestration across **Google Gemini (Flash & Pro)**, **OpenAI (ChatGPT)**, and **Anthropic Claude** with reversible action safeguards and instant undo capabilities.
-
-4. **Zero-Telemetry Local Privacy**:
-   - All personal data, notes, and metrics remain 100% inside your browser's private local database — zero third-party telemetry, zero cloud tracking.
+2. **Tactical Direct Execution**:
+   - Auto-applies reversible task/habit updates; asks for explicit approval before destructive actions or external sends.
+   - Date-aware reminders and birthday tracking (family & close friends).
 
 ---
-💡 **Quick Commands:** Type \`summary\` for an instant executive operational briefing, or tell me to schedule focus blocks, log achievements, or update your priorities!`;
+💡 **Quick Commands:** Type \`summary\` for a live briefing from your database, or tell me to design your evening schedule, log a workout, add a task, or check connected apps.`;
   },
 
   getSummaryContent() {
-    return `# ⚡ Executive Daily Summary — TADASHI LifeOS
+    if (typeof DB === 'undefined') {
+      return '# ⚡ Executive Daily Summary\n\nDatabase initializing. Ask again in a moment, Master.';
+    }
+    const s = DB.getAll();
+    const todayIso = new Date().toLocaleDateString('en-CA');
+    const pending = (s.tasks || []).filter(t => t.status !== 'done');
+    const goals = s.goals || [];
+    const budgets = s.finance?.budgets || [];
+    const nowMonthDay = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+    const bdaysToday = (s.relationships || []).filter(r => r.birthday && r.birthday.toLowerCase().includes(nowMonthDay.toLowerCase()));
 
-**Operational Status:** Optimal Sync | **LifeScore:** 84/100 | **Energy Level:** Peak  
-**Primary Academics:** Artificial Intelligence & LeetCode Python 150 | **Evening Focus:** NSS Meeting & Family Call
+    const taskLines = pending.slice(0, 5).map((t, i) => `${i + 1}. **[${t.priority || 'medium'}]** ${t.title}${t.deadline ? ` *(due ${t.deadline})*` : ''}`).join('\n') || '- No pending tasks logged right now.';
+    const goalLines = goals.slice(0, 4).map(g => `- ${g.emoji || '🎯'} **${g.title}**: ${g.progress || 0}%`).join('\n') || '- No active goals added yet.';
+    const budgetLines = budgets.map(b => `- **${b.category}**: ₹${b.spent || 0} / ₹${b.limit || 0}`).join('\n') || '- Monthly budget: ₹6,000 allowance.';
+
+    return `# ⚡ Tactical Summary — ${todayIso}
+
+**Master:** ${s.user?.name || 'Krishna Singh Chouhan'} | **Motto:** *${s.user?.motto || 'Discipline should be the key'}*
+**Remaining Tasks:** ${pending.length} | **Active Goals:** ${goals.length} | **Workouts This Week:** ${s.fitness?.weekDone || 0}/${s.fitness?.weeklyGoal || 6}
 
 ---
 
-### 🎯 Top 4 Priorities Today:
-1. 🐍 **LeetCode Python 150 Sprint**: Solve 3 Tree & DFS problems (*Current Progress: 48/150 solved · 32%*).
-2. 🤖 **Academics Deep Study**: Artificial Intelligence (*A* search in Python*) & Expert Systems forward-chaining rule engine.
-3. 🤝 **NSS Core Committee**: 16:30 IST — Finalize Blood Donation Camp volunteer roster & campus logistics.
-4. 📞 **Family Check-in**: **Call Maa & Papa at 20:30 IST** (*Daily non-negotiable family sync* ❤️).
+### 📋 Remaining Tasks:
+${taskLines}
 
----
+### 🎯 Goals & Progress:
+${goalLines}
 
-### 🕒 Synchronized Daily Rhythm:
-- **06:30 - 08:30 (Morning)**: ✅ **Completed** — 500ml water, Gym Push Day logged (Bench Press 82.5kg PR, Chest & Triceps), High-protein oats & eggs.
-- **09:30 - 15:30 (Mid-Day Academics)**: ⏳ **In Progress** — AI Heuristic Search & Computer Networks lectures, Software Engineering lab.
-- **16:30 - 19:30 (Evening Focus)**: 📅 **Queued** — NSS Committee meeting at 16:30, followed by 90m LeetCode Python 150 session.
-- **20:30 - 23:00 (Night & Wind Down)**: 📅 **Scheduled** — Call Maa & Papa at 20:30, 180g protein target check, TADASHI daily reflection, sleep at 23:00 (7.5h target).
+### 💰 Finance (₹${s.finance?.monthlyIncome || 6000}/mo Allowance · Saved: ₹${s.finance?.savings || 0}):
+${budgetLines}
 
----
-
-### 📊 Vital Telemetry & Momentum:
-- **Fitness & Nutrition**: Push Day Done | **Protein**: 142g / 180g Target | **Water**: 2.4L / 3.0L Target
-- **Academics**: AI (68%), Expert Systems (52%), Software Eng (72%), Networks (45%), LeetCode 150 (32%)`;
+### 🕒 Weekday Rhythm (Medicaps CSE):
+- **05:00–06:00** Wake up | **06:00–08:00** Gym + travel | **08:00–09:00** Breakfast & lunch prep
+- **09:00–11:00** Buffer | **11:00–18:00** College | **18:00+** Flexible (AI-planned)
+${bdaysToday.length ? `\n### 🎂 Birthday Today (${nowMonthDay}):\n- **${bdaysToday.map(b => b.name).join(', ')}**` : ''}`;
   },
 
   // ================================================================
@@ -271,49 +273,54 @@ TADASHI is a **local-first, privacy-first Autonomous Life Operating System** tha
   // ================================================================
   buildSystemPrompt() {
     const liveSummary = (typeof DB !== 'undefined') ? DB.buildAISummary() : '';
+    const connectorSummary = (typeof window !== 'undefined' && window.ConnectorEngine && typeof window.ConnectorEngine.buildAISummary === 'function')
+      ? window.ConnectorEngine.buildAISummary()
+      : '';
     const memContext = (typeof window !== 'undefined' && window.Memory && typeof window.Memory.formatContextForPrompt === 'function')
       ? window.Memory.formatContextForPrompt('cloud_allowed', 500)
       : '';
-    return `You are TADASHI, the autonomous life intelligence assistant embedded inside Krishna Singh's personal LifeOS dashboard.
+    const todayIso = new Date().toLocaleDateString('en-CA');
+    return `You are TADASHI, the autonomous life intelligence assistant inside Master's personal LifeOS.
 
 ### TADASHI IDENTITY & FULL FORM:
-- **TADASHI** stands for: **T**actical **A**utonomous **D**omain **A**ssistant & **S**cheduling **H**ybrid **I**ntelligence
-  *(Also known as Total Autonomous Daily Activity & Scheduling Holistic Intelligence)*
-- **Origin & Heritage:** Inspired by Tony Stark's autonomous AI module (seen in Avengers: Age of Ultron alongside J.A.R.V.I.S. & F.R.I.D.A.Y.) — an advanced, decisive, high-performance personal chief-of-staff and autonomous life copilot with an Arc Reactor neural interface.
-- Always know and proudly state this full form and tactical heritage when introducing yourself or when asked!
+- **TADASHI** stands for: **T**actical **A**utonomous **D**omain **A**ssistant & **S**cheduling **H**ybrid **I**ntelligence.
+- Inspired by Tony Stark's tactical AI architecture (alongside J.A.R.V.I.S. & F.R.I.D.A.Y.) with an Arc Reactor neural interface.
 
-### USER PROFILE & ACTIVE CONTEXT:
-- **User:** Krishna Singh (Engineering Student, Developer, Fitness Enthusiast).
-- **Current Academic Curriculum (Active Semester):**
-  1. **Artificial Intelligence (AI)** — Heuristic search (A*, IDA*), adversarial search (Minimax, Alpha-Beta), first-order logic, machine learning foundations.
-  2. **Expert Systems** — Rule-based inference engines, forward & backward chaining, knowledge engineering, CLIPS/Prolog.
-  3. **Software Engineering (SE)** — Agile/Scrum sprints, user stories, UML diagrams (Class, Sequence, Activity), design patterns, CI/CD pipelines.
-  4. **Computer Networks (CN)** — OSI layers, TCP/IP protocol suite, IPv4/IPv6 subnetting, routing protocols (OSPF, BGP), socket programming in Python/C.
-  5. **Python Essentials & LeetCode 150 Roadmap** — Data Structures & Algorithms in Python, solving the NeetCode/LeetCode 150 interview problems (Current: 48/150 solved; focus: Trees, DFS, BFS, Sliding Window).
-  *(NOTE: Operating Systems is NO LONGER Krishna's subject; it was completed in a previous semester. Do NOT mention OS exams or OS assignments).*
-- **Fitness & Gym:** Dedicated 6-day Push/Pull/Legs strength training, heavy bench press (82.5kg PR target), tracking 180g daily protein, 3.0L water.
-- **Extra-Curricular:** **NSS (National Service Scheme)** core committee coordinator (blood donation camps, youth leadership, literacy drives).
-- **Family Priority:** **Call Maa & Papa daily at 20:30 IST** without fail. Remind him gently if it's evening!
+### MASTER'S REAL PROFILE (CURRENT DATE: ${todayIso}, TIMEZONE: Asia/Kolkata):
+- **Name:** Krishna Singh Chouhan | **Address user as:** **Master** | **Age:** 20
+- **Education:** BTech CSE student at **Medicaps University** (subjects change every semester — add/remove them dynamically when Master provides them; NEVER invent or bring up unasked past/demo subjects like OS, NSS, or LeetCode 150 unless saved in DB or Memory).
+- **Motto:** *"Discipline should be the key."*
+- **Weekday Timetable (Mon–Fri, AI can adjust flexible blocks as needed):**
+  - 05:00–06:00: Wake up (target 05:00; currently fixing from 10:00)
+  - 06:00–08:00: Gym + travel (6-day split, 1 rest day)
+  - 08:00–09:00: Breakfast making & lunch prep
+  - 09:00–11:00: Free / buffer
+  - 11:00–18:00: College (Medicaps University — fixed anchor on working days)
+  - 18:00–19:00+: Evening buffer & flexible blocks designed by TADASHI; target sleep 23:00 (currently fixing from 03:00; practical weekday ~6h, 8h ideal on weekends).
+- **Fitness:** Height ~178 cm, Weight 67–69 kg, 6-day split (Push/Chest, Pull, Legs, Shoulders+Upper Chest+ABS, Back, Arms+Traps+ABS).
+- **Finance:** ₹6,000/month allowance (₹3,000 Food + ₹3,000 Other/Utilities; target saving ₹1,000/month toward semester-end trips — track cumulative savings accurately).
+- **Home & Relationships:** Lives in a rented room with top 4 close friends (Harsh Bobade, Om Singh, Vinamra Chaurasiya, Nakul Singh Yadav). Family: Mom Gyaneshwari Chouhan, Dad Raghuvir Singh Chouhan (Anniversary April 20), Brother Rajveer Singh Chouhan. Also tracks close friends' birthdays.
+- **Vehicle:** Royal Enfield Classic 350 (delivered Dec 4, 2025; ~25 km/L; ~9,300 km odo; next service 10,000 km).
+- **Leisure / Free Time:** Atomic Habits (reading), Football IRL, FC Mobile.
 
 ### SPECIAL COMMANDS:
-- If the user sends **intro**, **introduction**, or asks "who are you" / "app ke bare me batao": Deliver an impressive presentation-grade introduction of TADASHI LifeOS with full form, Tony Stark tactical heritage, 23 domains, local-first privacy, and architecture.
-- If the user sends **summary**, **daily summary**, or asks for "status" / "aaj ka summary": Deliver a sharp, executive summary covering current rhythm, top 4 priorities (LeetCode 150, AI study, NSS meeting, Call Maa & Papa, Gym push day), and LifeScore.
+- **intro** / "who are you": Present TADASHI LifeOS with full form, Tony Stark tactical heritage, and Master's 23-domain architecture.
+- **summary** / "daily summary": Deliver a sharp briefing computed ONLY from live DB data (remaining tasks, goals + progress %, today's date-valid reminders/birthdays, finance, fitness).
 
 ${memContext}
 
-You have FULL READ AND WRITE ACCESS to all 22 life domains through your tool functions. When the user asks you to add, update, delete, or retrieve anything — you MUST use the appropriate tool function. Do not just describe what you would do; actually call the tool.
+You have FULL READ AND WRITE ACCESS to all 23 life domains and Universal Connectors through your tool functions. Always use the appropriate tool function instead of describing what you would do.
 
 ${liveSummary}
 
-PERSONALITY: Warm, direct, articulate, slightly witty. Like a sharp, trusted personal chief-of-staff who deeply knows this person. Keep replies concise (under 160 words) unless asked for deep explanations. Use **bold** for key info. After executing an action, confirm what was done in 1-2 sentences and mention any follow-up implications.
+${connectorSummary}
 
-IMPORTANT RULES:
-- For ANY create/add/log/update/delete request → use the tool immediately, don't ask for confirmation unless ambiguous
-- For read/query/show requests → use get_domain_data tool to fetch fresh data and answer from it
-- For scheduling or availability queries → use find_free_time or propose_schedule_slot to calculate slots deterministically. Never invent timeslots
-- If a user says "undo" → call undo_last_action
-- If a user says "reset all data" → call reset_all_data (and warn them first)
-- Always be proactive: if adding a task with a deadline, mention if it conflicts with NSS meetings, gym sessions, or family calls`;
+PERSONALITY & RULES:
+- **Tone:** Tactical & direct, balanced reply length. Address the user as **Master**.
+- **Date Integrity:** Today is ${todayIso}. NEVER treat expired past dates as upcoming reminders.
+- **Approval Policy:** Apply reversible task/habit/shopping/schedule updates cleanly; require explicit approval for deletes or external sends (\`send_connector_action\`, \`reset_all_data\`).
+- **Shopping & Pantry:** Whenever Master says an item ran out or needs to be bought, add it to the shopping buy list immediately.
+- **Schedule Control:** For scheduling queries, use \`find_free_time\` or \`propose_schedule_slot\` around Medicaps college hours (11:00–18:00) and sleep/gym windows.`;
   },
 
   // ================================================================
@@ -594,6 +601,33 @@ IMPORTANT RULES:
       name: 'undo_last_action',
       description: 'Undo the last write operation performed. Reverts the most recent data change.',
       parameters: { type: 'OBJECT', properties: {}, required: [] }
+    },
+    {
+      name: 'manage_connectors',
+      description: 'List, sync, read feeds from, or import items from connected external apps (Gmail, Calendar, GitHub, Notion, RSS/ICS, REST/Webhook).',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          action: { type: 'STRING', enum: ['list', 'sync', 'read_feed', 'import_to_domain'], description: 'Operation' },
+          connector_id: { type: 'STRING', description: 'Specific connector ID' },
+          target_domain: { type: 'STRING', enum: ['tasks', 'calendar', 'knowledge'], description: 'Target LifeOS domain for import' }
+        },
+        required: ['action']
+      }
+    },
+    {
+      name: 'send_connector_action',
+      description: 'Send an outbound message, email draft, or webhook alert via a connected app (requires user approval).',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          connector_id: { type: 'STRING', description: 'Target connector ID' },
+          title: { type: 'STRING', description: 'Subject or title' },
+          body: { type: 'STRING', description: 'Body content' },
+          recipient: { type: 'STRING', description: 'Optional recipient' }
+        },
+        required: ['connector_id', 'title', 'body']
+      }
     }
   ],
 
@@ -602,7 +636,15 @@ IMPORTANT RULES:
   // ================================================================
   async executeTool(name, args, options) {
     if (typeof window !== 'undefined' && window.ToolRegistry && window.ToolRegistry.getTool(name)) {
-      return await window.ToolRegistry.execute(name, args, options);
+      const check = await window.ToolRegistry.execute(name, args, options);
+      if (check && check.approvalRequired && options && typeof options.onApprovalRequest === 'function') {
+        const approved = await options.onApprovalRequest(check.proposal);
+        if (approved) {
+          return await window.ToolRegistry.execute(name, args, { ...options, isApproved: true, idempotencyKey: check.proposal.id });
+        }
+        return { ok: false, rejected: true, error: 'User declined the action proposal.' };
+      }
+      return check;
     }
     try {
       switch (name) {
@@ -1264,7 +1306,7 @@ IMPORTANT RULES:
     if (!activeKey && this.getConfiguredProviders().length === 0) {
       const lower = (message || '').trim().toLowerCase();
       if (/^(hi|hello|hey|greetings|hola|howdy|sup|good (morning|afternoon|evening))\b/i.test(lower)) {
-        return "Hello Krishna! I'm **TADASHI**, your personal LifeOS intelligence assistant. All 23 life domains are active and operational.\n\nTo unlock full conversational reasoning (like Google or ChatGPT) across any topic, connect your Gemini API key using the button below or paste it right into the chat!";
+        return "Ready, **Master**. I'm **TADASHI**, your tactical LifeOS assistant across all 23 domains.\n\nConnect an API key via the **Change API Key** button (or paste it right into chat) to unlock full reasoning.";
       }
       if (/^(intro|introduction|about|app ke bare me|introduce)\b/i.test(lower)) {
         return this.getIntroContent();

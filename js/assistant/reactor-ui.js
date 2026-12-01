@@ -195,6 +195,20 @@
         badgeEl.style.background = `${meta.color}15`;
         badgeEl.style.color = meta.color;
       }
+
+      const pttBtn = w.querySelector('[data-role="push-to-talk-btn"]');
+      if (pttBtn) {
+        const isListeningNow = meta.id === 'listening';
+        pttBtn.setAttribute('aria-pressed', isListeningNow ? 'true' : 'false');
+        const labelSpan = pttBtn.querySelector('[data-role="ptt-label"]');
+        if (labelSpan) labelSpan.textContent = isListeningNow ? 'Listening...' : 'Push to Talk';
+        pttBtn.classList.toggle('border-rose-400', isListeningNow);
+        pttBtn.classList.toggle('bg-rose-500/20', isListeningNow);
+        pttBtn.classList.toggle('text-rose-400', isListeningNow);
+        pttBtn.classList.toggle('border-primary-container/30', !isListeningNow);
+        pttBtn.classList.toggle('bg-primary-container/20', !isListeningNow);
+        pttBtn.classList.toggle('text-primary', !isListeningNow);
+      }
     });
 
     // 2. Synchronize voice modal header & status if visible
@@ -315,6 +329,9 @@
     if (window.Voice && typeof window.Voice.stopListening === 'function') {
       window.Voice.stopListening();
     }
+    if (typeof window.onVoiceInterrupted === 'function') {
+      try { window.onVoiceInterrupted(); } catch (e) {}
+    }
     applyStateDOM('idle', 'Assistant paused');
   }
 
@@ -364,11 +381,11 @@
           ${showControls ? `
             <!-- Fast Voice Controls Strip -->
             <div class="flex items-center gap-2 ${isCompact ? 'mt-2 pt-2' : 'mt-3 pt-3'} border-t border-outline-variant/15 w-full justify-center">
-              <button onclick="window.toggleVoiceMic()" title="Push to talk" class="${isCompact ? 'px-3 py-1 text-[11px]' : 'px-3.5 py-1.5 text-xs'} rounded-xl bg-primary-container/20 hover:bg-primary-container/30 text-primary font-mono flex items-center gap-1.5 border border-primary-container/30 transition-all active:scale-95">
+              <button type="button" data-role="push-to-talk-btn" aria-pressed="false" onclick="window.toggleVoiceMic()" title="Push to talk" class="${isCompact ? 'px-3 py-1 text-[11px]' : 'px-3.5 py-1.5 text-xs'} rounded-xl bg-primary-container/20 hover:bg-primary-container/30 text-primary font-mono flex items-center gap-1.5 border border-primary-container/30 transition-all active:scale-95">
                 <span class="material-symbols-outlined text-[15px]">mic</span>
-                <span>Push to Talk</span>
+                <span data-role="ptt-label">Push to Talk</span>
               </button>
-              <button onclick="window.ReactorUI.interruptSpeech()" title="Stop speaking" class="${isCompact ? 'p-1' : 'p-1.5'} rounded-xl glass-surface hover:bg-rose-500/20 text-outline hover:text-rose-400 border border-outline-variant/20 transition-all" aria-label="Stop audio">
+              <button type="button" onclick="window.ReactorUI.interruptSpeech()" title="Stop speaking" class="${isCompact ? 'p-1' : 'p-1.5'} rounded-xl glass-surface hover:bg-rose-500/20 text-outline hover:text-rose-400 border border-outline-variant/20 transition-all" aria-label="Stop audio">
                 <span class="material-symbols-outlined text-[15px]">stop_circle</span>
               </button>
             </div>

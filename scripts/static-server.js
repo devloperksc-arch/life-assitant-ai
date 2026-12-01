@@ -2,9 +2,12 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { proxyConnectorRequest, listConfiguredConnectorSecrets } = require('../server/src/connectors');
 
 const PORT = 8000;
 const ROOT = path.resolve(__dirname, '..');
+const DATA_DIR = path.join(ROOT, 'data');
+const LOCAL_DB_FILE = path.join(DATA_DIR, 'tadashi-pc-db.json');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -47,6 +50,86 @@ const server = http.createServer((req, res) => {
       'Cache-Control': 'no-cache, no-store, must-revalidate'
     });
     res.end(JSON.stringify({ geminiKey }));
+    return;
+  }
+
+  // Universal Connector env-secret discovery (returns key names ONLY, never values)
+  if (req.method === 'GET' && req.url === '/api/connectors/secrets') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+    res.end(JSON.stringify({ ok: true, secretEnvNames: listConfiguredConnectorSecrets() }));
+    return;
+  }
+
+  // Dedicated PC Database persistence (data/tadashi-pc-db.json, gitignored, no secrets)
+  if (req.url === '/api/local-db') {
+    if (req.method === 'GET') {
+      try {
+        if (!fs.existsSync(LOCAL_DB_FILE)) {
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, exists: false, snapshot: null }));
+          return;
+        }
+        const raw = fs.readFileSync(LOCAL_DB_FILE, 'utf8');
+        const snapshot = JSON.parse(raw);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, exists: true, snapshot }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST') {
+      let rawBody = '';
+      req.on('data', chunk => {
+        rawBody += chunk;
+        if (rawBody.length > 8 * 1024 * 1024) rawBody = '';
+      });
+      req.on('end', () => {
+        try {
+          const parsed = rawBody ? JSON.parse(rawBody) : null;
+          if (!parsed || typeof parsed !== 'object') {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Invalid database snapshot payload' }));
+            return;
+          }
+          // Strip any accidental key/secret fields before writing to disk
+          delete parsed.apiKeys;
+          delete parsed.secrets;
+          if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+          const tmpFile = LOCAL_DB_FILE + '.tmp';
+          fs.writeFileSync(tmpFile, JSON.stringify(parsed, null, 2), 'utf8');
+          fs.renameSync(tmpFile, LOCAL_DB_FILE);
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true, savedAt: parsed.updatedAt || new Date().toISOString() }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+      return;
+    }
+  }
+
+  // Universal Connector server-side proxy (keeps TADASHI_CONN_* tokens out of browser)
+  if (req.method === 'POST' && req.url === '/api/connectors/fetch') {
+    let rawBody = '';
+    req.on('data', chunk => {
+      rawBody += chunk;
+      if (rawBody.length > 2 * 1024 * 1024) rawBody = '';
+    });
+    req.on('end', async () => {
+      try {
+        const body = rawBody ? JSON.parse(rawBody) : {};
+        const result = await proxyConnectorRequest(body);
+        res.writeHead(result.ok ? 200 : (result.status || 400), { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message || 'Invalid JSON body' }));
+      }
+    });
     return;
   }
 

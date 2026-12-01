@@ -23,7 +23,19 @@ const DB = (() => {
     if (!_state) {
       _state = _clone(DATA);
       _save();
-    } else if (typeof DATA !== 'undefined') {
+    } else if (typeof DATA !== 'undefined' && !_state._mockDataCleared) {
+      // One-time upgrade from legacy predicate demo seed (v1) to Master's real profile (v2)
+      const isLegacySeed = (!_state._profileSeedVersion || _state._profileSeedVersion < 2) && (
+        (Array.isArray(_state.tasks) && _state.tasks.some(t => t.title && (t.title.includes('LeetCode Python 150') || t.title.includes('NSS Core Meeting')))) ||
+        (Array.isArray(_state.relationships) && _state.relationships.some(r => r.name === 'Priya Singh' || r.name === 'Rohan Sharma'))
+      );
+      if (isLegacySeed) {
+        try { localStorage.setItem('tadashi_pre_clear_backup', JSON.stringify(_state)); } catch (e) {}
+        _state = _clone(DATA);
+        _save();
+        return;
+      }
+
       let changed = false;
       for (const k in DATA) {
         if (_state[k] === undefined) {
@@ -38,63 +50,8 @@ const DB = (() => {
           }
         }
       }
-      if (_state.vehicle && _state.vehicle.make !== 'Royal Enfield') {
-        _state.vehicle = _clone(DATA.vehicle);
-        changed = true;
-      }
-      if (_state.finance && !_state.finance.budgets) {
-        _state.finance.budgets = _clone(DATA.finance.budgets);
-        _state.finance.travelSavingsFund = DATA.finance.travelSavingsFund;
-        changed = true;
-      }
-      if (_state.shopping && (!_state.shopping.dmartList || !_state.shopping.pantryStock)) {
-        _state.shopping.dmartList = _clone(DATA.shopping.dmartList);
-        _state.shopping.pantryStock = _clone(DATA.shopping.pantryStock);
-        changed = true;
-      }
-      // Academic curriculum migration: update from legacy OS/DBMS to AI, Expert Systems, SE, Networks, Python LeetCode 150
-      if (_state.study && Array.isArray(_state.study.subjects)) {
-        const hasLegacyOS = _state.study.subjects.some(s => s.name === 'Operating Systems' || s.code === 'CS401');
-        if (hasLegacyOS) {
-          _state.study.subjects = _clone(DATA.study.subjects);
-          changed = true;
-        }
-      }
-      // Migrate legacy tasks referencing deprecated OS/DBMS
-      if (Array.isArray(_state.tasks)) {
-        const hasLegacyTasks = _state.tasks.some(t => t.title && (t.title.includes('OS assignment') || t.title.includes('Read DBMS')));
-        if (hasLegacyTasks) {
-          _state.tasks = _clone(DATA.tasks);
-          changed = true;
-        }
-      }
-      // Migrate legacy calendar events to synchronized morning/evening flow
-      if (Array.isArray(_state.calendarEvents)) {
-        const hasLegacyEvents = _state.calendarEvents.some(e => e.title && (e.title.includes('OS ') || e.title.includes('CS101')));
-        if (hasLegacyEvents) {
-          _state.calendarEvents = _clone(DATA.calendarEvents);
-          changed = true;
-        }
-      }
-      // Migrate legacy goals
-      if (Array.isArray(_state.goals)) {
-        const hasLegacyGoals = _state.goals.some(g => g.milestones && g.milestones.some(m => m.title && m.title.includes('OS syllabus')));
-        if (hasLegacyGoals) {
-          _state.goals = _clone(DATA.goals);
-          changed = true;
-        }
-      }
-      // Ensure Maa & Papa and NSS exist in relationships
-      if (Array.isArray(_state.relationships)) {
-        const hasLegacyRel = _state.relationships.some(r => r.name === 'Mom' || (r.notes && r.notes.includes('Operating Systems')));
-        if (hasLegacyRel) {
-          _state.relationships = _clone(DATA.relationships);
-          changed = true;
-        }
-      }
-      // Ensure synchronized routines
-      if (_state.routines && _state.routines.night && !_state.routines.night.some(r => r.task && r.task.includes('Maa & Papa'))) {
-        _state.routines = _clone(DATA.routines);
+      if (!_state._profileSeedVersion) {
+        _state._profileSeedVersion = DATA._profileSeedVersion || 2;
         changed = true;
       }
       if (changed) _save();
@@ -107,8 +64,14 @@ const DB = (() => {
       clearTimeout(_saveTimer);
       _saveTimer = null;
     }
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(_state)); }
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(_state));
+      localStorage.setItem('tadashi_db_updated_at', String(Date.now()));
+    }
     catch (e) { console.warn('TADASHI DB: localStorage write failed', e); }
+    if (typeof window !== 'undefined' && window.PCVault && typeof window.PCVault.scheduleSync === 'function') {
+      window.PCVault.scheduleSync();
+    }
   }
 
   function _save() {
@@ -162,25 +125,99 @@ const DB = (() => {
       try {
         localStorage.setItem('tadashi_pre_clear_backup', JSON.stringify(_state));
       } catch (e) { }
-      // Preserve user identity, API keys and core configuration, but clear predicate dummy mock items
+
+      // Preserve user profile identity, API keys, connectors and core configuration,
+      // while clearing ALL predicate/demo mock items across every domain.
+      _state._mockDataCleared = true;
+      _state.lifeState = {
+        schedule: 'Clean Slate',
+        availability: 'Ready',
+        workload: 0,
+        financialState: 'Not configured',
+        studyLoad: 'None',
+        fitnessState: 'Ready',
+        activeRisks: 0,
+        pendingApprovals: 0
+      };
       _state.tasks = [];
       _state.goals = [];
+      _state.calendarEvents = [];
+      _state.relationships = [];
+      _state.documents = [];
+      _state.knowledge = [];
+      _state.entertainment = [];
+      _state.notifications = [];
+      _state.tadashiMessages = [];
+
       if (_state.study) {
         _state.study.subjects = [];
         _state.study.assignments = [];
       }
-      if (_state.finance) {
-        _state.finance.transactions = [];
-      }
-      if (_state.fitness) {
-        _state.fitness.workouts = [];
-      }
-      if (_state.relationships) {
-        _state.relationships = [];
-      }
+      _state.finance = {
+        balance: 0,
+        monthlyIncome: 0,
+        monthlyExpenses: 0,
+        savings: 0,
+        savingsGoal: 0,
+        travelSavingsFund: 0,
+        budgets: [],
+        transactions: []
+      };
+      _state.fitness = {
+        weeklyGoal: 4,
+        weekDone: 0,
+        currentStreak: 0,
+        workouts: [],
+        measurements: {},
+        prs: []
+      };
+      _state.nutrition = {
+        today: { calories: 0, target: 2200, protein: 0, proteinTarget: 120, carbs: 0, fat: 0, water: 0, waterTarget: 3.0 },
+        meals: []
+      };
+      _state.shopping = { dmartList: [], pantryStock: [], wishlist: [] };
+      _state.homeModule = { chores: [], utilities: [] };
+      _state.vehicle = {
+        make: '',
+        model: '',
+        year: '',
+        color: '',
+        plate: '',
+        engine: '',
+        fuel: 0,
+        odometer: 0,
+        washHistory: [],
+        leaveRideReminders: [],
+        fuelLogs: []
+      };
+      _state.travel = { trips: [] };
+      _state.routines = {
+        morning: [],
+        night: [],
+        sleep: { target: '23:00', wake: '07:00', lastNight: 0 }
+      };
+      _state.wellbeing = {
+        todayMood: null,
+        moodHistory: [],
+        stressLevel: 0,
+        weeklyCheckins: 0,
+        breaks: []
+      };
+      _state.digitalLife = { subscriptions: [] };
+
+      try { localStorage.removeItem('tadashi_chat_history'); } catch (e) {}
+
       _flushSave();
       _emit('all', 'clearMockData', null);
       return true;
+    },
+
+    hasPreClearBackup() {
+      try {
+        return !!localStorage.getItem('tadashi_pre_clear_backup');
+      } catch (e) {
+        return false;
+      }
     },
 
     restorePreClearBackup() {
@@ -236,8 +273,8 @@ const DB = (() => {
     },
 
     onChange(fn) { _listeners.push(fn); },
-    getAll() { _flushSave(); return _clone(_state); },
-    flush() { _flushSave(); },
+    getAll() { if (_saveTimer) _flushSave(); return _clone(_state); },
+    flush() { if (_saveTimer) _flushSave(); },
 
     // ============================================================
     // USER / LIFE STATE
@@ -796,25 +833,34 @@ const DB = (() => {
     // ============================================================
     buildAISummary() {
       const s = _state;
+      const todayIso = new Date().toLocaleDateString('en-CA');
       const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      const nowMonthDay = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
       const pendingTasks = (s.tasks || []).filter(t => t.status !== 'done').slice(0, 10)
         .map(t => `  - [${t.priority || 'medium'}] ${t.title} (due: ${t.deadline || 'no date'}, project: ${t.project || 'General'})`).join('\n');
       const goals = (s.goals || []).slice(0, 5)
         .map(g => `  - ${g.emoji || ''} ${g.title}: ${g.progress || 0}% complete (target: ${g.target || 'TBD'})`).join('\n');
+      const upcomingEvents = (s.calendarEvents || []).filter(e => !e.date || e.date >= todayIso).slice(0, 6)
+        .map(e => `  - ${e.date} ${e.time || ''}: ${e.title}`).join('\n');
       const recentTx = (s.finance?.transactions || []).slice(0, 5)
         .map(t => `    ${t.name}: ${t.amount > 0 ? '+' : ''}₹${t.amount} (${t.category || 'General'}, ${t.date || 'recent'})`).join('\n');
+      const budgets = (s.finance?.budgets || [])
+        .map(b => `  - ${b.category}: ₹${b.spent || 0} / ₹${b.limit || 0}`).join('\n');
       const subjects = (s.study?.subjects || [])
         .map(sub => `  - ${sub.name} [${sub.code || ''}]: ${sub.progress || 0}% done (exam: ${sub.examDate || 'TBD'})`).join('\n');
       const recentWorkouts = (s.fitness?.workouts || []).slice(-3)
         .map(w => `  - ${w.date}: ${w.name}, ${w.duration}min (${w.status})`).join('\n');
+      const splitList = (s.fitness?.split || []).map(d => d.name).join(' | ');
       const subsList = (s.digitalLife?.subscriptions || []).filter(x => x.status === 'active')
         .map(x => `  - ${x.name}: ₹${x.amount}/${x.period}`).join('\n');
+      const todayBdays = (s.relationships || []).filter(r => r.birthday && r.birthday.toLowerCase().includes(nowMonthDay.toLowerCase()))
+        .map(r => r.name);
 
       return `
-TADASHI LIVE DATA SNAPSHOT — ${today}
+TADASHI LIVE DATA SNAPSHOT — ${today} (${todayIso})
 
 [USER]
-Name: ${s.user.name} | LifeScore: ${s.user.lifeScore}/100 | Energy: ${s.user.energyScore}%
+Name: ${s.user?.name || 'Krishna Singh Chouhan'} (Address as: ${s.user?.preferredName || 'Master'}) | Role: ${s.user?.role || 'BTech CSE · Medicaps University'} | Motto: ${s.user?.motto || 'Discipline should be the key'} | LifeScore: ${s.user?.lifeScore ?? 80}/100
 
 [TASKS — ${(s.tasks || []).filter(t => t.status !== 'done').length} pending, ${(s.tasks || []).filter(t => t.status === 'done').length} done]
 ${pendingTasks || '  None'}
@@ -822,52 +868,45 @@ ${pendingTasks || '  None'}
 [GOALS]
 ${goals || '  None tracked'}
 
+[UPCOMING SCHEDULE EVENTS (from ${todayIso} onward)]
+${upcomingEvents || '  No dated overrides; using weekday schedule (05:00 wake, 06:00-08:00 gym, 08:00-09:00 prep, 11:00-18:00 college, 18:00+ flexible)'}
+
 [STUDY]
-${subjects || '  None'}
+${subjects || '  None configured for this semester yet'}
 
 [FINANCE]
-  Balance: ₹${s.finance.balance} | Income: ₹${s.finance.monthlyIncome}/mo | Expenses: ₹${s.finance.monthlyExpenses}/mo
-  Savings: ₹${s.finance.savings} / ₹${s.finance.savingsGoal} goal
+  Allowance/Income: ₹${s.finance?.monthlyIncome || 0}/mo | Balance: ₹${s.finance?.balance || 0} | Expenses: ₹${s.finance?.monthlyExpenses || 0}/mo | Saved: ₹${s.finance?.savings || 0} (Goal: ₹${s.finance?.savingsGoal || 0}/mo)
+${budgets || '  No budgets'}
   Recent transactions:
 ${recentTx || '  None'}
 
 [FITNESS]
-  Weight: ${s.fitness.measurements.weight}kg | Height: ${s.fitness.measurements.height}cm | Body Fat: ${s.fitness.measurements.bodyFat}%
-  Streak: ${s.fitness.currentStreak} days | Week: ${s.fitness.weekDone}/${s.fitness.weeklyGoal} sessions
+  Height: ${s.fitness?.measurements?.height || 178}cm | Weight: ${s.fitness?.measurements?.weight || 68}kg | Week: ${s.fitness?.weekDone || 0}/${s.fitness?.weeklyGoal || 6} sessions
+  Split: ${splitList || '6-day split'}
   Recent workouts:
 ${recentWorkouts || '  None'}
 
 [NUTRITION TODAY]
-  Calories: ${s.nutrition.today.calories}/${s.nutrition.today.target}kcal | Protein: ${s.nutrition.today.protein}g/${s.nutrition.today.proteinTarget}g | Water: ${s.nutrition.today.water}L/${s.nutrition.today.waterTarget}L
-  Meals logged: ${s.nutrition.meals.length}
+  Calories: ${s.nutrition?.today?.calories || 0}/${s.nutrition?.today?.target || 2400}kcal | Protein: ${s.nutrition?.today?.protein || 0}g/${s.nutrition?.today?.proteinTarget || 130}g | Water: ${s.nutrition?.today?.water || 0}L/${s.nutrition?.today?.waterTarget || 3.0}L
+  Meals logged: ${(s.nutrition?.meals || []).length}
 
-[WELLBEING]
-  Today's mood: ${s.wellbeing.todayMood || 'Not logged'}/5 | Stress: ${s.wellbeing.stressLevel}/5
-  Weekly check-ins: ${s.wellbeing.weeklyCheckins}
-
-[ROUTINES]
-  Morning: ${(s.routines.morning || []).filter(r => r.done).length}/${(s.routines.morning || []).length} done
-  Night: ${(s.routines.night || []).filter(r => r.done).length}/${(s.routines.night || []).length} done
+[WELLBEING & ROUTINES]
+  Sleep target: ${s.routines?.sleep?.target || '23:00'} / Wake: ${s.routines?.sleep?.wake || '05:00'} (practical ~${s.routines?.sleep?.lastNight || 6}h) | Morning: ${(s.routines?.morning || []).filter(r => r.done).length}/${(s.routines?.morning || []).length} done
 
 [SHOPPING]
-  Groceries pending: ${(s.shopping.groceries || []).filter(g => g.status === 'pending').length} items
-  Wishlist: ${(s.shopping.wishlist || []).length} items
+  Buy list pending: ${(s.shopping?.dmartList || []).filter(g => !g.checked).length} items | Wishlist: ${(s.shopping?.wishlist || []).length} items
 
 [RELATIONSHIPS]
-  Contacts tracked: ${(s.relationships || []).length}
-  ${(s.relationships || []).slice(0, 3).map(r => `${r.name} (${r.category}, last contact: ${r.lastContact})`).join(', ')}
+  Contacts tracked: ${(s.relationships || []).length}${todayBdays.length ? ` | BIRTHDAY TODAY (${nowMonthDay}): ${todayBdays.join(', ')}` : ''}
 
 [VEHICLE]
-  ${s.vehicle.make} ${s.vehicle.model} | Fuel: ${s.vehicle.fuel}% | Next service: ${s.vehicle.nextService}
+  ${s.vehicle?.make ? `${s.vehicle.make} ${s.vehicle.model} | Odo: ${s.vehicle.odometer || 0} km | Next service: ${s.vehicle.nextServiceOdo || 10000} km | ~${s.vehicle.estimatedMileageKmpl || 25} km/L` : 'None'}
 
 [DIGITAL LIFE — Active subscriptions]
 ${subsList || '  None'}
 
-[KNOWLEDGE BASE]
-  ${(s.knowledge || []).length} notes/ideas saved
-
-[ENTERTAINMENT]
-  ${(s.entertainment || []).length} items tracked (books, shows, movies, games)
+[KNOWLEDGE & ENTERTAINMENT]
+  Knowledge notes: ${(s.knowledge || []).length} | Entertainment: ${(s.entertainment || []).map(e => e.title).join(', ') || 'None'}
 `.trim();
     }
   };

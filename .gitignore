@@ -21,4 +21,7 @@ node_modules/
 *.env
 !*.env.example
 
+# Dedicated PC Local Database (user personal data - never commit)
+data/
+
 screenshots/

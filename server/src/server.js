@@ -9,6 +9,7 @@ const url = require('url');
 const { authenticateRequest, registerDevice, revokeDevice } = require('./auth');
 const { handleSyncPush, handleSyncPull, handleLegacyMigration } = require('./sync');
 const { handleAIChat, getAITelemetry, getGatewayStatus } = require('./ai/router');
+const { proxyConnectorRequest, listConfiguredConnectorSecrets } = require('./connectors');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -184,6 +185,20 @@ async function requestHandler(req, res) {
         deviceId: device.id,
         serverTime: new Date().toISOString()
       });
+    }
+
+    // 10. Universal App Connectors (Secret-safe server proxy)
+    if (method === 'GET' && path === '/connectors/secrets') {
+      return sendJson(res, 200, {
+        ok: true,
+        secretEnvNames: listConfiguredConnectorSecrets()
+      });
+    }
+
+    if (method === 'POST' && path === '/connectors/fetch') {
+      const body = await parseJsonBody(req);
+      const result = await proxyConnectorRequest(body);
+      return sendJson(res, result.ok ? 200 : (result.status || 400), result);
     }
 
     // Not found
