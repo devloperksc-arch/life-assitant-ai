@@ -1,0 +1,103 @@
+{
+  "user": {
+    "name": "",
+    "nickname": "",
+    "dobOrAge": "",
+    "city": "",
+    "timezone": "Asia/Kolkata",
+    "role": "",
+    "motto": ""
+  },
+  "aiAndVoice": {
+    "tone": "tactical_concise",
+    "replyLength": "concise",
+    "autoSpeakReplies": true,
+    "preferredVoice": "",
+    "preferredProvider": "gemini",
+    "privacyMode": "cloud_allowed",
+    "neverMentionTopics": []
+  },
+  "schedule": {
+    "wakeUpTime": "",
+    "sleepTime": "",
+    "sleepTargetHours": 7.5,
+    "focusWindow": "",
+    "workoutWindow": "",
+    "mealWindows": { "breakfast": "", "lunch": "", "dinner": "" },
+    "fixedWeeklyCommitments": [],
+    "upcomingEvents": []
+  },
+  "tasks": [],
+  "goals": [],
+  "study": {
+    "subjects": [],
+    "assignments": [],
+    "skills": [],
+    "dailyStudyHoursTarget": 0
+  },
+  "fitness": {
+    "modality": "",
+    "weeklyGoal": 0,
+    "heightCm": 0,
+    "weightKg": 0,
+    "targetWeightKg": 0,
+    "prs": [],
+    "injuries": ""
+  },
+  "nutrition": {
+    "dietType": "",
+    "calorieTarget": 0,
+    "proteinGramsTarget": 0,
+    "waterLitersTarget": 0,
+    "typicalMeals": [],
+    "allergies": ""
+  },
+  "finance": {
+    "currency": "INR",
+    "monthlyIncome": 0,
+    "savingsGoal": 0,
+    "budgets": [],
+    "focus": ""
+  },
+  "wellbeing": {
+    "sleepTargetHours": 7.5,
+    "stressors": [],
+    "preferredBreaks": [],
+    "dailyCheckInPrompt": true
+  },
+  "shopping": {
+    "regularGroceries": [],
+    "buySoon": [],
+    "wishlist": []
+  },
+  "relationships": [],
+  "homeModule": {
+    "livingSetup": "",
+    "chores": [],
+    "utilities": []
+  },
+  "vehicle": null,
+  "travel": {
+    "trips": []
+  },
+  "entertainment": [],
+  "documents": [],
+  "knowledge": {
+    "topics": [],
+    "initialNotes": []
+  },
+  "routines": {
+    "morning": [],
+    "night": [],
+    "habitsToBuild": [],
+    "habitsToBreak": [],
+    "minimumBaseline": ""
+  },
+  "digitalLife": {
+    "subscriptions": [],
+    "desiredConnectors": []
+  },
+  "analytics": {
+    "topWeeklyMetrics": []
+  }
+}
