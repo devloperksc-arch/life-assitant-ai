@@ -225,8 +225,10 @@ async function runTests() {
     console.log('ALL 8 PC AGENT M1 TRUSTED EXECUTION TESTS PASSED!');
     console.log('======================================================\n');
   } finally {
-    srv.server.close();
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    if (srv.masterStore) srv.masterStore.close();
+    srv.server.closeAllConnections?.();
+    await new Promise(r => srv.server.close(r));
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }
 

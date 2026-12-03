@@ -5,6 +5,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { proxyConnectorRequest, listConfiguredConnectorSecrets } = require('../server/src/connectors');
 const { PCExecutionService } = require('../server/src/agent/pc-execution-service');
+const { MasterStore } = require('../server/src/db/master-store');
+const { migrateLegacyToMaster } = require('../server/src/db/migrate-g1');
 
 const DEFAULT_PORT = 8000;
 const BIND_HOST = '127.0.0.1';
@@ -165,8 +167,23 @@ function createServerHandler(options = {}) {
   const backupDir = options.backupDir || path.join(dataDir, 'backups');
   const localDbFile = options.localDbFile || path.join(dataDir, 'tadashi-pc-db.json');
   const agentStoreFile = options.agentStoreFile || path.join(dataDir, 'tadashi-pc-agent-store.json');
+  const masterDbPath = options.masterDbPath || (options.dataDir ? path.join(dataDir, 'tadashi-master.db') : undefined);
   const localSessionToken = options.localSessionToken || crypto.randomBytes(32).toString('hex');
   const getPort = typeof options.getPort === 'function' ? options.getPort : () => DEFAULT_PORT;
+  const masterStore = options.masterStore || new MasterStore({ dbPath: masterDbPath });
+  // One-time idempotent import if legacy JSON vault exists and hasn't been imported yet
+  if (fs.existsSync(localDbFile)) {
+    try {
+      migrateLegacyToMaster({
+        rootDir,
+        legacyDbFile: localDbFile,
+        legacyAgentFile: agentStoreFile,
+        store: masterStore
+      });
+    } catch (e) {
+      console.error('G1 legacy migration check failed:', e.message);
+    }
+  }
   const pcExecService = options.pcExecService || new PCExecutionService({
     rootDir,
     dataDir,
@@ -366,16 +383,20 @@ function createServerHandler(options = {}) {
       }
     }
 
-    // Dedicated PC Database persistence (authenticated + schema validated + atomic backups)
+    // Dedicated PC Database persistence (SQLite WAL master + rolling JSON rollback mirror)
     if (pathname === '/api/local-db') {
       if (req.method === 'GET') {
         try {
+          const masterSnap = masterStore.exportFullSnapshot();
+          if (masterSnap) {
+            return sendJson(res, 200, { ok: true, exists: true, snapshot: masterSnap, source: 'sqlite_wal_master' }, allowedOrigin);
+          }
           if (!fs.existsSync(localDbFile)) {
-            return sendJson(res, 200, { ok: true, exists: false, snapshot: null }, allowedOrigin);
+            return sendJson(res, 200, { ok: true, exists: false, snapshot: null, source: 'sqlite_wal_master' }, allowedOrigin);
           }
           const raw = fs.readFileSync(localDbFile, 'utf8');
           const snapshot = JSON.parse(raw);
-          return sendJson(res, 200, { ok: true, exists: true, snapshot }, allowedOrigin);
+          return sendJson(res, 200, { ok: true, exists: true, snapshot, source: 'legacy_json_fallback' }, allowedOrigin);
         } catch (err) {
           return sendJson(res, 500, { ok: false, error: err.message }, allowedOrigin);
         }
@@ -396,13 +417,15 @@ function createServerHandler(options = {}) {
           delete parsed.claudeKey;
           delete parsed.openrouterKey;
 
+          const meta = masterStore.saveFullSnapshot(parsed);
+
           fs.mkdirSync(dataDir, { recursive: true });
           rotateAndWriteBackup(dataDir, backupDir, localDbFile);
 
           const tmpFile = `${localDbFile}.tmp`;
           fs.writeFileSync(tmpFile, JSON.stringify(parsed, null, 2), { encoding: 'utf8', mode: 0o600 });
           fs.renameSync(tmpFile, localDbFile);
-          return sendJson(res, 200, { ok: true, savedAt: parsed.updatedAt || new Date().toISOString() }, allowedOrigin);
+          return sendJson(res, 200, { ok: true, savedAt: parsed.updatedAt || new Date().toISOString(), serverSeq: meta.serverSeq }, allowedOrigin);
         } catch (err) {
           return sendJson(res, err.status || 500, { ok: false, error: err.message }, allowedOrigin);
         }
@@ -447,17 +470,22 @@ function createServerHandler(options = {}) {
     });
   };
 
-  return { handler, localSessionToken };
+  return { handler, localSessionToken, masterStore };
 }
 
 function startStaticServer(port = DEFAULT_PORT, options = {}) {
   let activePort = port;
-  const { handler, localSessionToken } = createServerHandler({
+  const { handler, localSessionToken, masterStore } = createServerHandler({
     ...options,
     getPort: () => activePort
   });
 
   const server = http.createServer(handler);
+  server.on('close', () => {
+    if (!options.masterStore && masterStore) {
+      masterStore.close();
+    }
+  });
   return new Promise((resolve, reject) => {
     server.listen(port, BIND_HOST, () => {
       const addr = server.address();
@@ -465,7 +493,7 @@ function startStaticServer(port = DEFAULT_PORT, options = {}) {
       if (!options.quiet) {
         console.log(`TADASHI Static Server listening strictly on http://${BIND_HOST}:${activePort}`);
       }
-      resolve({ server, port: activePort, host: BIND_HOST, localSessionToken });
+      resolve({ server, port: activePort, host: BIND_HOST, localSessionToken, masterStore });
     });
     server.on('error', reject);
   });

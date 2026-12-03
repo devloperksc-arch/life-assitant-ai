@@ -185,8 +185,10 @@ async function runTests() {
   } finally {
     if (prevEnvKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = prevEnvKey;
-    srv.server.close();
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    if (srv.masterStore) srv.masterStore.close();
+    srv.server.closeAllConnections?.();
+    await new Promise(r => srv.server.close(r));
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }
 

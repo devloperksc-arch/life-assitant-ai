@@ -46,8 +46,10 @@
 | Gate / Milestone | Status | Next Concrete Deliverable |
 |---|---|---|
 | **G0 — Audit, Backup & Shared Contracts** | **Done** | Shared `CROSS_DEVICE_CONTRACT_V1.md`, `INTEGRATION_DECISIONS.md`, schemas, restore drill. |
+| **G1.0 — Android CI Actions Upgrade** | **Done** | Upgraded `.github/workflows/android-apk.yml` to Node-24-compatible actions (`d1e3b84`). |
+| **G1.1 — Durable PC Master DB (SQLite WAL)** | **Done** | `MasterStore` (`node:sqlite` WAL, schema v2) + idempotent `migrate-g1.js` (`8/8` tests passing). |
 | **Android M1 Physical Validation** | **Blocked on hardware** | Install `TADASHI-LifeOS-debug.apk` on user's Android device / AVD and verify launch, back button, restart & Keystore persistence. |
-| **G1 — Durable PC Master & `/v1` Sync Gateway** | **Next** | SQLite WAL master DB + migration from JSON vault, QR device pairing, `/v1/sync/push` & `/v1/sync/pull`, Android encrypted SQLite replica. |
+| **G1.2 — Trusted `/v1` Sync Gateway & Pairing** | **Next** | Separate authenticated `/v1/*` sync listener, QR pairing (`<=180s`), push/pull/conflicts, revocation. |
 | **PC M2 — Scoped Filesystem Adapter** | **Pending** | `server/src/agent/filesystem-adapter.js` + root grant UI + symlink/traversal tests. |
 | **Android M2 — Gemini Conversational + Voice** | **Pending** | Authenticated Gemini provider + push-to-talk STT + Android TTS. |
 | **PC M3 / Android M3** | **Pending** | Isolated Chrome adapter (PC) + native Android reminders/calendar/app-intent executor. |
