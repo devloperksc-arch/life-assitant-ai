@@ -4139,6 +4139,26 @@ cd freellmapi && npm install && npm run dev
           </div>
         </div>
 
+        <!-- 3.5 CONNECT ANDROID & /v1 SYNC GATEWAY (G1.2) -->
+        <div class="p-4 rounded-xl bg-surface-container-lowest/80 border border-cyan-500/25 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-bold text-white flex items-center gap-2">
+                <span class="material-symbols-outlined text-cyan-400 text-[18px]">qr_code_2</span>
+                Connect Android · /v1 Sync Gateway &amp; Devices (G1.2)
+              </p>
+              <p class="text-[11px] text-outline font-mono">Isolated authenticated /v1 sync API over Tailscale or trusted LAN. Static UI stays loopback-only.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 font-mono text-xs">
+              <button type="button" onclick="window.refreshPcSyncGatewayUI()" class="px-3 py-1.5 rounded-lg bg-surface-container border border-outline-variant/30 text-white">Refresh</button>
+              <button type="button" onclick="window.startAndroidPairingUI()" class="px-3 py-1.5 rounded-lg bg-primary-container text-black font-bold">Connect Android</button>
+            </div>
+          </div>
+          <div id="pc-sync-gateway-panel" class="p-3 rounded-xl bg-surface-container/40 border border-outline-variant/20 text-xs font-mono text-outline">
+            Click <strong class="text-white">Refresh</strong> to manage the /v1 Sync Gateway, QR pairing challenges, connected devices, and sync conflicts.
+          </div>
+        </div>
+
         <!-- 4. DATABASE & BACKUPS -->
         <div class="p-4 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 space-y-3">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -4190,6 +4210,136 @@ cd freellmapi && npm install && npm run dev
       </div>
     `;
   }
+
+  window.refreshPcSyncGatewayUI = async function () {
+    const panel = document.getElementById('pc-sync-gateway-panel');
+    if (!panel) return;
+    try {
+      const token = await _getPcAgentToken();
+      const res = await fetch('/api/sync-gateway/status', { headers: token ? { 'X-Tadashi-Local-Token': token } : {} });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        panel.innerHTML = `<span class="text-rose-400">${Utils.escapeHtml(d.error || 'Sync gateway status unavailable')}</span>`;
+        return;
+      }
+      const devicesHtml = (d.devices || []).map(dev => `
+        <div class="p-2 rounded-lg bg-surface-container-lowest border border-outline-variant/20 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p class="text-white font-semibold">${Utils.escapeHtml(dev.name)} <span class="text-[10px] text-outline">(${Utils.escapeHtml(dev.platform)} · ${Utils.escapeHtml(dev.deviceId)})</span></p>
+            <p class="text-[10px] text-outline">Scopes: ${Utils.escapeHtml((dev.scopes || []).join(', '))} · ${dev.revokedAt ? '<span class="text-rose-400">REVOKED</span>' : '<span class="text-tertiary">ACTIVE</span>'}</p>
+          </div>
+          ${(!dev.revokedAt && dev.deviceId !== 'dev_pc_primary') ? `<button type="button" onclick="window.revokePairedDeviceUI('${Utils.escapeHtml(dev.deviceId)}')" class="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[11px]">Revoke</button>` : ''}
+        </div>
+      `).join('');
+      const pendingHtml = (d.pendingChallenges || []).map(ch => `
+        <div class="p-2 rounded-lg bg-amber-950/30 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[11px] text-amber-300">Challenge ${Utils.escapeHtml(ch.id)} (${Utils.escapeHtml(ch.status)})</span>
+          ${ch.status === 'pending' ? `<button type="button" onclick="window.approveAndroidPairingUI('${Utils.escapeHtml(ch.id)}')" class="px-2.5 py-1 rounded bg-tertiary text-black font-bold text-[11px]">Approve Device</button>` : '<span class="text-[10px] text-tertiary">Approved — Ready for Confirm</span>'}
+        </div>
+      `).join('');
+      const conflictsHtml = (d.conflicts || []).map(c => `
+        <div class="p-2.5 rounded-lg bg-rose-950/25 border border-rose-500/40 space-y-1.5">
+          <p class="text-[11px] text-rose-300 font-bold">Conflict: ${Utils.escapeHtml(c.domain)}/${Utils.escapeHtml(c.entityId)} (PC v${c.serverVersion} vs Phone base v${c.clientBaseVersion})</p>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="window.resolvePcConflictUI('${Utils.escapeHtml(c.conflictId)}','keep_pc')" class="px-2 py-1 rounded bg-surface-container text-white text-[10px]">Keep PC</button>
+            <button type="button" onclick="window.resolvePcConflictUI('${Utils.escapeHtml(c.conflictId)}','keep_phone')" class="px-2 py-1 rounded bg-primary-container text-black font-bold text-[10px]">Keep Phone</button>
+            <button type="button" onclick="window.resolvePcConflictUI('${Utils.escapeHtml(c.conflictId)}','merge')" class="px-2 py-1 rounded bg-tertiary text-black font-bold text-[10px]">Merge</button>
+          </div>
+        </div>
+      `).join('');
+
+      panel.innerHTML = `
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="text-white">Gateway: <strong class="${d.running ? 'text-tertiary' : 'text-amber-300'}">${d.running ? Utils.escapeHtml(d.baseUrl) : 'STOPPED'}</strong></p>
+              <p class="text-[10px] text-outline">Fingerprint: ${Utils.escapeHtml(d.serverFingerprint)} · MasterSeq: ${d.serverSeq}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <input id="gw-sync-bind-host" type="text" value="${Utils.escapeHtml(d.host || '127.0.0.1')}" placeholder="127.0.0.1 or LAN/Tailscale IP" class="w-40 bg-surface-container-lowest border border-outline-variant/30 rounded px-2 py-1 text-[11px] text-white" />
+              <button type="button" onclick="window.togglePcSyncGatewayUI(${!d.running})" class="px-3 py-1 rounded ${d.running ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' : 'bg-tertiary text-black font-bold'} text-[11px]">${d.running ? 'Stop Gateway' : 'Start Gateway'}</button>
+            </div>
+          </div>
+          <div id="pc-qr-pairing-box"></div>
+          ${pendingHtml ? `<div class="space-y-1.5"><p class="text-[11px] text-white font-semibold">Pending Pairing Challenges</p>${pendingHtml}</div>` : ''}
+          <div class="space-y-1.5"><p class="text-[11px] text-white font-semibold">Paired Devices</p>${devicesHtml || '<p class="text-[11px] text-outline">No paired mobile devices yet.</p>'}</div>
+          ${conflictsHtml ? `<div class="space-y-1.5"><p class="text-[11px] text-white font-semibold">Open Sync Conflicts</p>${conflictsHtml}</div>` : ''}
+        </div>
+      `;
+    } catch (err) {
+      panel.innerHTML = `<span class="text-rose-400">${Utils.escapeHtml(err.message)}</span>`;
+    }
+  };
+
+  window.togglePcSyncGatewayUI = async function (enable) {
+    const token = await _getPcAgentToken();
+    const hostInput = document.getElementById('gw-sync-bind-host');
+    const host = hostInput ? hostInput.value.trim() : '127.0.0.1';
+    const res = await fetch('/api/sync-gateway/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Tadashi-Local-Token': token } : {}) },
+      body: JSON.stringify({ enabled: Boolean(enable), host })
+    });
+    const d = await res.json();
+    if (window.showToast) window.showToast(d.ok ? (d.running ? `Sync Gateway live on ${d.baseUrl}` : 'Sync Gateway stopped') : d.error);
+    await window.refreshPcSyncGatewayUI();
+  };
+
+  window.startAndroidPairingUI = async function () {
+    const token = await _getPcAgentToken();
+    const res = await fetch('/api/sync-gateway/pair/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Tadashi-Local-Token': token } : {}) },
+      body: JSON.stringify({ deviceName: 'Android Companion', platform: 'android', requestedScopes: ['sync.read', 'sync.write', 'agent.jobs.read'] })
+    });
+    const d = await res.json();
+    await window.refreshPcSyncGatewayUI();
+    const box = document.getElementById('pc-qr-pairing-box');
+    if (box && d.ok) {
+      box.innerHTML = `
+        <div class="p-3 rounded-lg bg-cyan-950/30 border border-cyan-500/40 space-y-2">
+          <p class="text-cyan-300 font-bold text-[11px]">QR Pairing Challenge Ready (expires in ${d.expiresInSec}s)</p>
+          <p class="text-[10px] text-slate-300 break-all select-all">${Utils.escapeHtml(d.qrPayload)}</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="window.approveAndroidPairingUI('${Utils.escapeHtml(d.challengeId)}')" class="px-3 py-1 rounded bg-tertiary text-black font-bold text-[11px]">Approve Pairing on PC</button>
+          </div>
+        </div>
+      `;
+    }
+  };
+
+  window.approveAndroidPairingUI = async function (challengeId) {
+    const token = await _getPcAgentToken();
+    const res = await fetch('/api/sync-gateway/pair/approve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Tadashi-Local-Token': token } : {}) },
+      body: JSON.stringify({ challengeId })
+    });
+    const d = await res.json();
+    if (window.showToast) window.showToast(d.ok ? 'Pairing approved! Confirm from Android now.' : d.error);
+    await window.refreshPcSyncGatewayUI();
+  };
+
+  window.revokePairedDeviceUI = async function (deviceId) {
+    const token = await _getPcAgentToken();
+    await fetch(`/api/sync-gateway/devices/${encodeURIComponent(deviceId)}/revoke`, {
+      method: 'POST',
+      headers: token ? { 'X-Tadashi-Local-Token': token } : {}
+    });
+    if (window.showToast) window.showToast(`Device ${deviceId} revoked immediately.`);
+    await window.refreshPcSyncGatewayUI();
+  };
+
+  window.resolvePcConflictUI = async function (conflictId, choice) {
+    const token = await _getPcAgentToken();
+    await fetch(`/api/sync-gateway/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Tadashi-Local-Token': token } : {}) },
+      body: JSON.stringify({ choice })
+    });
+    if (window.showToast) window.showToast(`Conflict resolved (${choice}).`);
+    await window.refreshPcSyncGatewayUI();
+  };
 
   // Gateway UI Handlers on window
   window.selectGatewayPreset = function (presetId) {

@@ -7,6 +7,7 @@ const { proxyConnectorRequest, listConfiguredConnectorSecrets } = require('../se
 const { PCExecutionService } = require('../server/src/agent/pc-execution-service');
 const { MasterStore } = require('../server/src/db/master-store');
 const { migrateLegacyToMaster } = require('../server/src/db/migrate-g1');
+const { startV1Gateway } = require('../server/src/sync/v1-gateway');
 
 const DEFAULT_PORT = 8000;
 const BIND_HOST = '127.0.0.1';
@@ -190,6 +191,7 @@ function createServerHandler(options = {}) {
     storeFile: agentStoreFile,
     approvedWorkspaceRoot: options.approvedWorkspaceRoot || rootDir
   });
+  let gatewayInstance = null;
 
   function hasValidLocalToken(req) {
     const provided = String(req.headers['x-tadashi-local-token'] || '').trim();
@@ -383,6 +385,100 @@ function createServerHandler(options = {}) {
       }
     }
 
+    // Dedicated /v1 Sync Gateway management routes (PC loopback-only, X-Tadashi-Local-Token required)
+    if (req.method === 'GET' && pathname === '/api/sync-gateway/status') {
+      const meta = masterStore.getMetadata();
+      return sendJson(res, 200, {
+        ok: true,
+        running: Boolean(gatewayInstance),
+        baseUrl: gatewayInstance ? gatewayInstance.baseUrl : null,
+        host: gatewayInstance ? gatewayInstance.host : '127.0.0.1',
+        port: gatewayInstance ? gatewayInstance.port : 3443,
+        tlsEnabled: gatewayInstance ? gatewayInstance.tlsEnabled : false,
+        serverFingerprint: masterStore.getServerFingerprint(),
+        masterEpoch: meta.masterEpoch,
+        serverSeq: meta.serverSeq,
+        devices: masterStore.listDevices(),
+        pendingChallenges: masterStore.listPendingChallenges(),
+        conflicts: masterStore.listConflicts()
+      }, allowedOrigin);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/sync-gateway/toggle') {
+      try {
+        const body = await readJsonBody(req, 32 * 1024);
+        if (body.enabled) {
+          if (gatewayInstance) {
+            await new Promise(r => gatewayInstance.server.close(r));
+            gatewayInstance = null;
+          }
+          const gwHost = String(body.host || '127.0.0.1').trim();
+          const gwPort = body.port !== undefined ? parseInt(body.port, 10) : 3443;
+          gatewayInstance = await startV1Gateway({
+            host: gwHost,
+            port: gwPort,
+            masterStore,
+            pcExecService,
+            quiet: true
+          });
+          return sendJson(res, 200, {
+            ok: true,
+            running: true,
+            baseUrl: gatewayInstance.baseUrl,
+            tlsEnabled: gatewayInstance.tlsEnabled,
+            serverFingerprint: masterStore.getServerFingerprint()
+          }, allowedOrigin);
+        } else {
+          if (gatewayInstance) {
+            await new Promise(r => gatewayInstance.server.close(r));
+            gatewayInstance = null;
+          }
+          return sendJson(res, 200, { ok: true, running: false, baseUrl: null }, allowedOrigin);
+        }
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message || 'Failed to toggle sync gateway' }, allowedOrigin);
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/sync-gateway/pair/start') {
+      try {
+        const body = await readJsonBody(req, 16 * 1024);
+        const challenge = masterStore.createPairingChallenge(body);
+        const endpoint = (gatewayInstance && gatewayInstance.baseUrl) || String(body.endpointHint || 'http://127.0.0.1:3443');
+        const qrPayload = `tadashi://pair?ep=${encodeURIComponent(endpoint)}&cid=${encodeURIComponent(challenge.challengeId)}&tok=${encodeURIComponent(challenge.challengeToken)}&fp=${encodeURIComponent(challenge.serverFingerprint)}`;
+        return sendJson(res, 200, { ok: true, ...challenge, endpoint, qrPayload }, allowedOrigin);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message }, allowedOrigin);
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/sync-gateway/pair/approve') {
+      try {
+        const body = await readJsonBody(req, 16 * 1024);
+        const appr = masterStore.approvePairingChallenge(body.challengeId, body);
+        return sendJson(res, appr.ok ? 200 : (appr.status || 400), appr, allowedOrigin);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message }, allowedOrigin);
+      }
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/sync-gateway/devices/') && pathname.endsWith('/revoke')) {
+      const deviceId = pathname.slice('/api/sync-gateway/devices/'.length, -('/revoke'.length)).trim();
+      const rev = masterStore.revokeDevice(deviceId);
+      return sendJson(res, rev.ok ? 200 : (rev.status || 400), rev, allowedOrigin);
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/sync-gateway/conflicts/') && pathname.endsWith('/resolve')) {
+      try {
+        const conflictId = pathname.slice('/api/sync-gateway/conflicts/'.length, -('/resolve'.length)).trim();
+        const body = await readJsonBody(req, 64 * 1024);
+        const resolved = masterStore.resolveConflict(masterStore.defaultUserId, conflictId, body);
+        return sendJson(res, resolved.ok ? 200 : (resolved.status || 400), resolved, allowedOrigin);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message }, allowedOrigin);
+      }
+    }
+
     // Dedicated PC Database persistence (SQLite WAL master + rolling JSON rollback mirror)
     if (pathname === '/api/local-db') {
       if (req.method === 'GET') {
@@ -470,18 +566,19 @@ function createServerHandler(options = {}) {
     });
   };
 
-  return { handler, localSessionToken, masterStore };
+  return { handler, localSessionToken, masterStore, closeGateway: () => gatewayInstance && gatewayInstance.server.close() };
 }
 
 function startStaticServer(port = DEFAULT_PORT, options = {}) {
   let activePort = port;
-  const { handler, localSessionToken, masterStore } = createServerHandler({
+  const { handler, localSessionToken, masterStore, closeGateway } = createServerHandler({
     ...options,
     getPort: () => activePort
   });
 
   const server = http.createServer(handler);
   server.on('close', () => {
+    try { closeGateway(); } catch (e) {}
     if (!options.masterStore && masterStore) {
       masterStore.close();
     }

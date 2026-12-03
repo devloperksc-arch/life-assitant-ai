@@ -248,8 +248,8 @@ class PCExecutionService {
     const intent = String(input.intent || '').trim();
     const stepsInput = Array.isArray(input.steps) ? input.steps : [];
     const idempotencyKey = input.idempotencyKey ? String(input.idempotencyKey).trim() : `idem_${crypto.randomUUID()}`;
-    const userId = String(input.userId || 'user_owner');
-    const deviceId = String(input.deviceId || 'pc_local_host');
+    const userId = String(input.userId || 'user_krishna');
+    const deviceId = String(input.deviceId || 'dev_pc_primary');
 
     if (!intent) {
       return { ok: false, status: 400, error: 'Job intent is required.' };
