@@ -10,11 +10,15 @@
   <title>TADASHI LifeOS — Neural Command Canvas</title>
   <link rel="manifest" href="manifest.json" />
   
-  <!-- Fonts -->
+  <!-- Fonts (non-blocking for instant first paint on offline/desktop WebViews) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..24,300..600,0..1,0" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..24,300..600,0..1,0" media="print" onload="this.media='all'" />
+  <noscript>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..24,300..600,0..1,0" />
+  </noscript>
 
   <style>
     /* Phase 0: define accent tokens referenced by Utils helpers.
@@ -24,11 +28,13 @@
       --accent-red:   #f43f5e;
       --accent-amber: #f59e0b;
     }
-    body {
+    html, body {
       background-color: #06080e;
       color: #e2e2eb;
-      font-family: 'Inter', sans-serif;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
       overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: contain;
     }
     .material-symbols-outlined {
       font-variation-settings: 'FILL' 0, 'wght' 350, 'GRAD' 0, 'opsz' 20;
@@ -41,19 +47,20 @@
       border: 1px solid rgba(255, 255, 255, 0.07);
     }
     .glass-surface-hover {
-      transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+      transition: background-color 0.14s ease, border-color 0.14s ease;
     }
     .glass-surface-hover:hover {
-      background: rgba(20, 26, 44, 0.90);
-      border-color: rgba(0, 212, 255, 0.22);
-      box-shadow: 0 8px 24px -8px rgba(0, 212, 255, 0.12);
+      background: rgba(20, 26, 44, 0.94);
+      border-color: rgba(0, 212, 255, 0.25);
     }
-    /* Domain card structure: strictly column layout so filter toggles never break into a horizontal row */
+    /* Domain card structure: strictly column layout + content-visibility for smooth scrolling */
     .domain-card {
       display: flex !important;
       flex-direction: column !important;
       justify-content: space-between !important;
       min-height: 185px;
+      content-visibility: auto;
+      contain-intrinsic-size: 190px;
     }
     .domain-card.is-hidden,
     .domain-card[style*="display: none"] {
@@ -62,12 +69,12 @@
     .domain-card > :last-child {
       margin-top: auto;
     }
+    /* Compositor-promoted translucent surfaces (no scroll-lagging backdrop-filter blur) */
     .neural-floating-dock {
-      background: rgba(10, 13, 23, 0.92);
-      backdrop-filter: blur(12px) saturate(150%);
-      -webkit-backdrop-filter: blur(12px) saturate(150%);
+      background: rgba(10, 13, 24, 0.96);
       border: 1px solid rgba(255, 255, 255, 0.1);
-      box-shadow: 0 12px 36px -8px rgba(0, 0, 0, 0.75), 0 0 24px -4px rgba(0, 212, 255, 0.12);
+      box-shadow: 0 10px 28px -6px rgba(0, 0, 0, 0.72);
+      transform: translateZ(0);
     }
     .cyan-glow {
       box-shadow: 0 0 16px -2px rgba(0, 212, 255, 0.30);
@@ -87,18 +94,15 @@
       scrollbar-width: none;
     }
     .glass-panel {
-      background: rgba(13, 19, 36, 0.92);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
+      background: rgba(13, 19, 36, 0.95);
     }
     .glass-island {
-      background: rgba(10, 14, 26, 0.95);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
+      background: rgba(10, 14, 26, 0.97);
+      transform: translateZ(0);
     }
     /* View panels isolated so repaints don't cascade */
     .view-panel {
-      contain: layout style;
+      contain: content;
     }
     /* .hidden — intentionally NO !important so Tailwind responsive classes (lg:block, etc.) can override it */
     .hidden { display: none; }
@@ -1350,7 +1354,7 @@
   <div id="domain-detail-modal" class="hidden fixed inset-0 z-[200] items-center justify-center p-4"
     role="dialog" aria-modal="true" aria-labelledby="dmod-title"
     onclick="if(event.target===this)closeDomainModal()">
-    <div class="absolute inset-0 bg-black/60 backdrop-blur-sm"></div>
+    <div class="absolute inset-0 bg-black/75"></div>
     <div class="relative z-10 w-full max-w-2xl glass-surface rounded-2xl border border-outline-variant/30 shadow-2xl overflow-hidden">
       <!-- Modal Header -->
       <div class="flex items-center justify-between p-6 border-b border-outline-variant/10" id="dmod-header">
@@ -1843,7 +1847,7 @@
     </div>
   </div>
 
-  <div id="shared-voice-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm hidden items-center justify-center p-4"
+  <div id="shared-voice-modal" class="fixed inset-0 z-50 bg-black/85 hidden items-center justify-center p-4"
     role="dialog" aria-modal="true" aria-labelledby="voice-modal-heading">
     <div class="max-w-md w-full glass-surface border border-primary-container/40 rounded-3xl p-6 sm:p-8 text-center relative shadow-[0_0_50px_rgba(0,212,255,0.25)]">
       <button aria-label="Close voice link modal" onclick="closeVoiceModal()" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-surface-container flex items-center justify-center text-outline hover:text-white text-xs">✕</button>
@@ -1902,7 +1906,7 @@
   <!-- ============================================================ -->
   <!-- 4. MOBILE 22 DOMAINS SLIDE-UP SHEET                         -->
   <!-- ============================================================ -->
-  <div id="mobile-domains-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md hidden flex-col justify-end lg:hidden">
+  <div id="mobile-domains-modal" class="fixed inset-0 z-50 bg-black/85 hidden flex-col justify-end lg:hidden">
     <div class="bg-surface-container-lowest border-t border-outline-variant/30 rounded-t-3xl max-h-[85vh] flex flex-col overflow-hidden p-4">
       <div class="flex items-center justify-between pb-3 border-b border-outline-variant/20">
         <div>
@@ -1924,7 +1928,7 @@
   <!-- ================================================================= -->
   <!-- 6. AI PROVIDER & API KEY MATRIX MODAL (Gemini, Claude, ChatGPT)   -->
   <!-- ================================================================= -->
-  <div id="api-key-modal" class="fixed inset-0 bg-black/80 backdrop-blur-md hidden items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto" style="z-index: 99999 !important;"
+  <div id="api-key-modal" class="fixed inset-0 bg-black/85 hidden items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto" style="z-index: 99999 !important;"
     role="dialog" aria-modal="true" aria-labelledby="api-key-modal-heading"
     onclick="if(event.target===this) closeApiKeyModal()">
     <div class="max-w-2xl w-full glass-surface border border-primary-container/40 rounded-3xl p-5 sm:p-8 relative shadow-[0_0_60px_rgba(0,212,255,0.22)] my-4 sm:my-auto max-h-[92dvh] overflow-y-auto" style="-webkit-overflow-scrolling: touch;" onclick="event.stopPropagation()">
@@ -2518,9 +2522,9 @@
         closeDomainModal();
         closeQuickAdd();
         closeVoiceModal();
+        closeApiKeyModal();
       }
     });
-    document.addEventListener('DOMContentLoaded', function() { calRender(); calRenderAgenda(); });
 
 
     // --- Desktop Tab Switching ---
@@ -3164,6 +3168,8 @@
           }
         }
 
+        const isMobViewport = (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 1024);
+
         // Mobile hero sync
         const mobGreet = document.getElementById('mobile-hero-greeting');
         if (mobGreet) {
@@ -3172,6 +3178,16 @@
         const mobDesc = document.getElementById('mobile-hero-desc');
         if (mobDesc) {
           mobDesc.textContent = reminders.length ? `${reminders[0].when}: ${reminders[0].title}` : (user.motto || 'Discipline should be the key.');
+        }
+
+        if (isMobViewport) {
+          const statEls = document.querySelectorAll('[data-live-stat]');
+          statEls.forEach(el => {
+            const stat = el.getAttribute('data-live-stat');
+            if (stat === 'pending-tasks') el.textContent = pendingCount;
+            if (stat === 'life-score') el.textContent = user.lifeScore ?? 80;
+          });
+          return;
         }
 
         // Dynamic 4-Card Priority Matrix (Remaining Tasks, Reminders, Goals+Sub-progress, Gym/Finance)
@@ -3326,9 +3342,19 @@
       }
     }
 
-    // Subscribe to DB changes for auto-refresh
-    if (typeof DB !== 'undefined') {
-      DB.onChange(() => _refreshDashboardStats());
+    // Coalesced single-frame dashboard + calendar refresh on DB changes (eliminates double redraw stutter)
+    let _dashRefreshRaf = null;
+    function _scheduleDashboardRefresh() {
+      if (_dashRefreshRaf) return;
+      const sched = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+      _dashRefreshRaf = sched(() => {
+        _dashRefreshRaf = null;
+        _refreshDashboardStats();
+        if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+          if (typeof calRender === 'function') calRender();
+          if (typeof calRenderAgenda === 'function') calRenderAgenda();
+        }
+      });
     }
 
     // ================================================================
@@ -3369,17 +3395,15 @@
       const qai = document.getElementById('quick-add-input');
       if (qai) qai.addEventListener('keydown', e => { if (e.key === 'Enter') submitQuickAdd(); });
 
-      // Live dashboard hydration + DB subscription (runs after defer scripts)
+      // Live dashboard hydration + single coalesced DB subscription (runs after defer scripts)
       if (typeof DB !== 'undefined') {
-        DB.onChange(() => {
-          _refreshDashboardStats();
-          if (typeof calRender === 'function') calRender();
-          if (typeof calRenderAgenda === 'function') calRenderAgenda();
-        });
+        DB.onChange(_scheduleDashboardRefresh);
       }
       _refreshDashboardStats();
-      if (typeof calRender === 'function') calRender();
-      if (typeof calRenderAgenda === 'function') calRenderAgenda();
+      if (window.innerWidth >= 1024) {
+        if (typeof calRender === 'function') calRender();
+        if (typeof calRenderAgenda === 'function') calRenderAgenda();
+      }
 
       // Initialize Arc Reactor Widgets
       if (window.ReactorUI) {
@@ -3721,23 +3745,28 @@
       const modal = document.getElementById('mobile-domains-modal');
       const grid = document.getElementById('mobile-domains-grid');
       if (modal && grid) {
-        grid.innerHTML = '';
-        DOMAINS.forEach(d => {
-          const card = document.createElement('div');
-          card.className = 'glass-panel p-2.5 rounded-xl flex items-center gap-2 border border-slate-800 hover:border-cyan-500/40 cursor-pointer active:scale-95 transition';
-          card.onclick = () => {
-            closeMobileDomains();
-            openDomainPage(d.id);
-          };
-          card.innerHTML = `
-            <span class="material-symbols-outlined text-[18px]" style="color: ${d.color}">${d.icon}</span>
-            <div class="min-w-0">
-              <p class="font-semibold text-slate-200 truncate text-[11px]">${d.num}. ${d.name}</p>
-              <p class="text-[9px] text-slate-400 font-mono">${d.tag}</p>
-            </div>
-          `;
-          grid.appendChild(card);
-        });
+        if (grid.dataset.builtForCount !== String(DOMAINS.length)) {
+          const frag = document.createDocumentFragment();
+          DOMAINS.forEach(d => {
+            const card = document.createElement('div');
+            card.className = 'glass-panel p-2.5 rounded-xl flex items-center gap-2 border border-slate-800 hover:border-cyan-500/40 cursor-pointer active:scale-95';
+            card.onclick = () => {
+              closeMobileDomains();
+              openDomainPage(d.id);
+            };
+            card.innerHTML = `
+              <span class="material-symbols-outlined text-[18px]" style="color: ${d.color}">${d.icon}</span>
+              <div class="min-w-0">
+                <p class="font-semibold text-slate-200 truncate text-[11px]">${d.num}. ${d.name}</p>
+                <p class="text-[9px] text-slate-400 font-mono">${d.tag}</p>
+              </div>
+            `;
+            frag.appendChild(card);
+          });
+          grid.innerHTML = '';
+          grid.appendChild(frag);
+          grid.dataset.builtForCount = String(DOMAINS.length);
+        }
         modal.classList.remove('hidden');
         modal.classList.add('flex');
       }
@@ -3815,7 +3844,10 @@
           : '';
         input.value = storedKey || '';
         handleUniversalKeyInput(input.value);
-        setTimeout(() => input.focus(), 80);
+        if (modal.scrollTop) modal.scrollTop = 0;
+        if (window.innerWidth >= 1024) {
+          setTimeout(() => input.focus(), 60);
+        }
       }
     }
     window.openApiKeyModal = openApiKeyModal;
@@ -3972,7 +4004,10 @@
 
       try {
         const start = performance.now();
-        const res = await AI.testKey(key, _activeModalTab, model);
+        const detected = AI.detectProvider(key);
+        const targetProvider = (detected && AI.PROVIDERS[detected]) ? detected : _activeModalTab;
+        if (targetProvider !== _activeModalTab) switchApiKeyTab(targetProvider, true);
+        const res = await AI.testKey(key, targetProvider, model);
         const elapsed = Math.round(performance.now() - start);
         if (fb) {
           fb.className = 'p-3 rounded-xl text-xs font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 flex items-center gap-2';

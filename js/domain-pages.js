@@ -111,7 +111,6 @@
       const mobileDomainView = document.getElementById('mobile-domain-view');
       if (mobileDomainView) {
         mobileDomainView.classList.remove('hidden');
-        mobileDomainView.scrollIntoView({ behavior: 'smooth' });
       }
     }
 
@@ -4444,8 +4443,12 @@ cd freellmapi && npm install && npm run dev
   document.addEventListener('DOMContentLoaded', () => {
     if (window.DB && typeof window.DB.onChange === 'function') {
       window.DB.onChange((change) => {
+        if (currentDomainId === 'connect' && _connectMicActive) return;
         const page = document.getElementById('view-domain-page');
-        if (page && !page.classList.contains('hidden') && !page.classList.contains('panel-hidden') && currentDomainId) {
+        const mobPage = document.getElementById('mobile-domain-view');
+        const desktopVisible = page && !page.classList.contains('hidden') && !page.classList.contains('panel-hidden');
+        const mobileVisible = mobPage && !mobPage.classList.contains('hidden');
+        if ((desktopVisible || mobileVisible) && currentDomainId) {
           renderDomainPage(currentDomainId);
         }
       });
