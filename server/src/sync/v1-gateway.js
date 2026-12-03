@@ -9,6 +9,7 @@
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
+const { createConnectHub } = require('./connect-hub');
 
 const DEFAULT_GATEWAY_PORT = 3443;
 const DEFAULT_GATEWAY_HOST = '127.0.0.1';
@@ -62,6 +63,7 @@ function createV1GatewayHandler(options = {}) {
     throw new Error('MasterStore instance is required for V1SyncGateway');
   }
   const pcExecService = options.pcExecService || null;
+  const connectHub = options.connectHub || createConnectHub();
   const rateBuckets = new Map();
   const maxReqPerWindow = options.rateLimitMax || 120;
   const rateWindowMs = options.rateLimitWindowMs || 60 * 1000;
@@ -286,6 +288,64 @@ function createV1GatewayHandler(options = {}) {
         return send(res, 200, { ok: true, job: found });
       }
 
+      // 9. Connect Domain: Live Phone Mic -> PC Transcript stream & bidirectional commands
+      if (method === 'POST' && pathname === '/v1/connect/voice') {
+        if (!requireScope(auth, 'sync.write')) {
+          return sendErr(res, 403, 'INSUFFICIENT_SCOPE', 'Missing sync.write scope.');
+        }
+        const body = await readJsonWithLimit(req, BODY_LIMITS.default);
+        const voiceRes = connectHub.pushVoiceTranscript(auth, body);
+        if (!voiceRes.ok) {
+          return sendErr(res, voiceRes.status || 400, voiceRes.code || 'INVALID_CONTRACT_PAYLOAD', voiceRes.error);
+        }
+        return send(res, 200, voiceRes);
+      }
+
+      if (method === 'GET' && pathname === '/v1/connect/feed') {
+        if (!requireScope(auth, 'sync.read')) {
+          return sendErr(res, 403, 'INSUFFICIENT_SCOPE', 'Missing sync.read scope.');
+        }
+        const feed = await connectHub.waitForUpdate(query.sinceSeq, query.waitMs);
+        return send(res, 200, { ok: true, feed });
+      }
+
+      if (method === 'POST' && pathname === '/v1/connect/ping') {
+        if (!requireScope(auth, 'sync.read')) {
+          return sendErr(res, 403, 'INSUFFICIENT_SCOPE', 'Missing sync.read scope.');
+        }
+        const body = await readJsonWithLimit(req, BODY_LIMITS.default);
+        const peer = connectHub.touchPeer(auth, body);
+        const commands = connectHub.consumeCommands(auth.deviceId);
+        const meta = masterStore.getMetadata();
+        return send(res, 200, {
+          ok: true,
+          peer,
+          commands,
+          masterEpoch: meta.masterEpoch,
+          serverSeq: meta.serverSeq,
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      if (method === 'POST' && pathname === '/v1/connect/clear') {
+        if (!requireScope(auth, 'sync.write')) {
+          return sendErr(res, 403, 'INSUFFICIENT_SCOPE', 'Missing sync.write scope.');
+        }
+        return send(res, 200, connectHub.clearVoiceFeed());
+      }
+
+      if (method === 'POST' && pathname === '/v1/connect/command') {
+        if (!requireScope(auth, 'sync.write')) {
+          return sendErr(res, 403, 'INSUFFICIENT_SCOPE', 'Missing sync.write scope.');
+        }
+        const body = await readJsonWithLimit(req, BODY_LIMITS.default);
+        const queued = connectHub.queueCommand(body.type, body.payload);
+        if (!queued.ok) {
+          return sendErr(res, 400, 'INVALID_CONTRACT_PAYLOAD', queued.error);
+        }
+        return send(res, 200, queued);
+      }
+
       return sendErr(res, 404, 'NOT_FOUND', `Route not found: ${method} ${pathname}`);
     } catch (err) {
       return sendErr(res, err.status || 500, err.code || 'INTERNAL_ERROR', err.message || 'Internal Server Error');
@@ -310,7 +370,8 @@ function startV1Gateway(options = {}) {
   }
 
   const tlsEnabled = Boolean(tlsOptions);
-  const handler = createV1GatewayHandler({ ...options, tlsEnabled });
+  const connectHub = options.connectHub || createConnectHub();
+  const handler = createV1GatewayHandler({ ...options, tlsEnabled, connectHub });
   const server = tlsEnabled ? https.createServer(tlsOptions, handler) : http.createServer(handler);
 
   return new Promise((resolve, reject) => {
@@ -327,7 +388,8 @@ function startV1Gateway(options = {}) {
         port: activePort,
         protocol,
         tlsEnabled,
-        baseUrl: `${protocol}://${host}:${activePort}`
+        baseUrl: `${protocol}://${host}:${activePort}`,
+        connectHub
       });
     });
     server.on('error', reject);

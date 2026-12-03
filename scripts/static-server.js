@@ -1,6 +1,7 @@
 // Hardened loopback-only static & local companion server for TADASHI LifeOS (M0/P0)
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { proxyConnectorRequest, listConfiguredConnectorSecrets } = require('../server/src/connectors');
@@ -8,6 +9,7 @@ const { PCExecutionService } = require('../server/src/agent/pc-execution-service
 const { MasterStore } = require('../server/src/db/master-store');
 const { migrateLegacyToMaster } = require('../server/src/db/migrate-g1');
 const { startV1Gateway } = require('../server/src/sync/v1-gateway');
+const { createConnectHub } = require('../server/src/sync/connect-hub');
 
 const DEFAULT_PORT = 8000;
 const BIND_HOST = '127.0.0.1';
@@ -191,7 +193,31 @@ function createServerHandler(options = {}) {
     storeFile: agentStoreFile,
     approvedWorkspaceRoot: options.approvedWorkspaceRoot || rootDir
   });
+  const connectHub = options.connectHub || createConnectHub();
   let gatewayInstance = null;
+
+  function getLanAddresses(gwPort = 3443, tlsEnabled = false) {
+    const results = [];
+    const proto = tlsEnabled ? 'https' : 'http';
+    try {
+      const nets = os.networkInterfaces() || {};
+      for (const [iface, addrs] of Object.entries(nets)) {
+        for (const entry of (addrs || [])) {
+          if (entry && entry.family === 'IPv4' && !entry.internal) {
+            results.push({
+              iface,
+              address: entry.address,
+              url: `${proto}://${entry.address}:${gwPort}`,
+              isTailscale: /^100\./.test(entry.address)
+            });
+          }
+        }
+      }
+    } catch (e) { }
+    // Sort LAN/Wi-Fi and Tailscale addresses cleanly first
+    results.sort((a, b) => Number(b.isTailscale) - Number(a.isTailscale));
+    return results;
+  }
 
   function hasValidLocalToken(req) {
     const provided = String(req.headers['x-tadashi-local-token'] || '').trim();
@@ -388,13 +414,16 @@ function createServerHandler(options = {}) {
     // Dedicated /v1 Sync Gateway management routes (PC loopback-only, X-Tadashi-Local-Token required)
     if (req.method === 'GET' && pathname === '/api/sync-gateway/status') {
       const meta = masterStore.getMetadata();
+      const gwPort = gatewayInstance ? gatewayInstance.port : 3443;
+      const gwTls = gatewayInstance ? gatewayInstance.tlsEnabled : false;
       return sendJson(res, 200, {
         ok: true,
         running: Boolean(gatewayInstance),
         baseUrl: gatewayInstance ? gatewayInstance.baseUrl : null,
         host: gatewayInstance ? gatewayInstance.host : '127.0.0.1',
-        port: gatewayInstance ? gatewayInstance.port : 3443,
-        tlsEnabled: gatewayInstance ? gatewayInstance.tlsEnabled : false,
+        port: gwPort,
+        tlsEnabled: gwTls,
+        lanAddresses: getLanAddresses(gwPort, gwTls),
         serverFingerprint: masterStore.getServerFingerprint(),
         masterEpoch: meta.masterEpoch,
         serverSeq: meta.serverSeq,
@@ -419,13 +448,17 @@ function createServerHandler(options = {}) {
             port: gwPort,
             masterStore,
             pcExecService,
+            connectHub,
             quiet: true
           });
           return sendJson(res, 200, {
             ok: true,
             running: true,
             baseUrl: gatewayInstance.baseUrl,
+            host: gatewayInstance.host,
+            port: gatewayInstance.port,
             tlsEnabled: gatewayInstance.tlsEnabled,
+            lanAddresses: getLanAddresses(gatewayInstance.port, gatewayInstance.tlsEnabled),
             serverFingerprint: masterStore.getServerFingerprint()
           }, allowedOrigin);
         } else {
@@ -433,7 +466,7 @@ function createServerHandler(options = {}) {
             await new Promise(r => gatewayInstance.server.close(r));
             gatewayInstance = null;
           }
-          return sendJson(res, 200, { ok: true, running: false, baseUrl: null }, allowedOrigin);
+          return sendJson(res, 200, { ok: true, running: false, baseUrl: null, lanAddresses: getLanAddresses(3443, false) }, allowedOrigin);
         }
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message || 'Failed to toggle sync gateway' }, allowedOrigin);
@@ -444,12 +477,52 @@ function createServerHandler(options = {}) {
       try {
         const body = await readJsonBody(req, 16 * 1024);
         const challenge = masterStore.createPairingChallenge(body);
-        const endpoint = (gatewayInstance && gatewayInstance.baseUrl) || String(body.endpointHint || 'http://127.0.0.1:3443');
+        const gwPort = gatewayInstance ? gatewayInstance.port : 3443;
+        const gwTls = gatewayInstance ? gatewayInstance.tlsEnabled : false;
+        const lans = getLanAddresses(gwPort, gwTls);
+        const fallbackLan = lans.length > 0 ? lans[0].url : 'http://127.0.0.1:3443';
+        let endpoint = String(body.endpointHint || '').trim();
+        if (!endpoint) {
+          if (gatewayInstance && gatewayInstance.host !== '0.0.0.0') {
+            endpoint = gatewayInstance.baseUrl;
+          } else {
+            endpoint = fallbackLan;
+          }
+        }
         const qrPayload = `tadashi://pair?ep=${encodeURIComponent(endpoint)}&cid=${encodeURIComponent(challenge.challengeId)}&tok=${encodeURIComponent(challenge.challengeToken)}&fp=${encodeURIComponent(challenge.serverFingerprint)}`;
-        return sendJson(res, 200, { ok: true, ...challenge, endpoint, qrPayload }, allowedOrigin);
+        return sendJson(res, 200, { ok: true, ...challenge, endpoint, lanAddresses: lans, qrPayload }, allowedOrigin);
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message }, allowedOrigin);
       }
+    }
+
+    // Live Connect Domain endpoints (Phone Mic stream, peer telemetry, Pull Data From Phone trigger)
+    if (req.method === 'GET' && pathname === '/api/connect/feed') {
+      const sinceSeq = parsedUrl.searchParams.get('sinceSeq');
+      const waitMs = parsedUrl.searchParams.get('waitMs');
+      const feed = await connectHub.waitForUpdate(sinceSeq, waitMs);
+      const meta = masterStore.getMetadata();
+      const gwPort = gatewayInstance ? gatewayInstance.port : 3443;
+      const gwTls = gatewayInstance ? gatewayInstance.tlsEnabled : false;
+      return sendJson(res, 200, {
+        ok: true,
+        running: Boolean(gatewayInstance),
+        baseUrl: gatewayInstance ? gatewayInstance.baseUrl : null,
+        lanAddresses: getLanAddresses(gwPort, gwTls),
+        serverSeq: meta.serverSeq,
+        masterEpoch: meta.masterEpoch,
+        devices: masterStore.listDevices(),
+        feed
+      }, allowedOrigin);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/connect/request-phone-sync') {
+      const queued = connectHub.queueCommand('pull_all_from_phone', { requestedBy: 'pc_connect_ui' });
+      return sendJson(res, 200, { ok: true, ...queued }, allowedOrigin);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/connect/clear') {
+      return sendJson(res, 200, { ok: true, ...connectHub.clearVoiceFeed() }, allowedOrigin);
     }
 
     if (req.method === 'POST' && pathname === '/api/sync-gateway/pair/approve') {

@@ -22,9 +22,10 @@ const AI = {
       defaultModel: 'gemini-flash-lite-latest',
       models: [
         { id: 'gemini-flash-lite-latest', name: 'Gemini Flash Lite (Fastest & Stable)' },
-        { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite' },
+        { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite' },
+        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
         { id: 'gemini-flash-latest', name: 'Gemini Flash Latest' },
-        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }
+        { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash' }
       ],
       docsUrl: 'https://aistudio.google.com/apikey',
       detect: (k) => k.startsWith('AIzaSy') || k.startsWith('AQ.') || k.startsWith('AQ') || k.startsWith('AIza')
@@ -131,11 +132,24 @@ const AI = {
     return p ? (localStorage.getItem(p.keyStorage) || '').trim() : '';
   },
 
+  async ensureHydrated() {
+    try {
+      if (typeof window !== 'undefined' && window.SecureStorage && typeof window.SecureStorage.init === 'function') {
+        await window.SecureStorage.init();
+      }
+    } catch (e) { }
+  },
+
+  async getKeyAsync(providerId) {
+    await this.ensureHydrated();
+    return this.getKey(providerId);
+  },
+
   setKey(key, providerId) {
     key = (key || '').trim();
     if (providerId && !this.PROVIDERS[providerId]) providerId = null;
     const detected = this.detectProvider(key);
-    providerId = providerId || (detected && this.PROVIDERS[detected] ? detected : null) || this.getActiveProvider() || 'gemini';
+    providerId = (detected && this.PROVIDERS[detected] ? detected : null) || providerId || this.getActiveProvider() || 'gemini';
     const p = this.PROVIDERS[providerId] || this.PROVIDERS.gemini;
     if (p) {
       if (key) {
@@ -146,6 +160,11 @@ const AI = {
       }
       this._notifyProviderChange();
     }
+    return p ? p.id : 'gemini';
+  },
+
+  async setKeyAsync(key, providerId) {
+    return { ok: true, provider: this.setKey(key, providerId) };
   },
 
   clearKey(providerId) {
@@ -167,7 +186,7 @@ const AI = {
     if (!p) return 'default';
     let m = (localStorage.getItem(p.modelStorage) || '').trim();
     if (!m) m = p.defaultModel;
-    if (p.id === 'gemini' && (m.includes('1.5') || m.includes('2.0') || m.includes('2.5'))) {
+    if (p.id === 'gemini' && m.includes('1.5')) {
       m = p.defaultModel;
     }
     return m;
@@ -929,7 +948,8 @@ PERSONALITY & RULES:
 
       // Automatic fallback on temporary capacity spike (503) or retired model (404)
       if ((res.status === 503 || res.status === 404) && attempt < 2) {
-        const fallback = (cleanModel !== 'gemini-flash-lite-latest') ? 'gemini-flash-lite-latest' : 'gemini-3.5-flash-lite';
+        const candidates = ['gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+        const fallback = candidates.find(c => c !== cleanModel) || 'gemini-2.5-flash';
         console.warn(`[AI] Model "${cleanModel}" returned ${res.status} (${msg}). Auto-failing over to high-availability fallback "${fallback}"...`);
         try {
           const fallbackRes = await this._call(key, fallback, body, attempt + 1);
@@ -1459,5 +1479,11 @@ PERSONALITY & RULES:
 };
 
 if (typeof window !== 'undefined') {
+  window.AI = AI;
   AI.syncEnvironmentConfig().catch(() => {});
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('tadashi:secure-storage-ready', () => {
+      AI._notifyProviderChange();
+    });
+  }
 }
