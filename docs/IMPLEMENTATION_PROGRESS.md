@@ -1,4 +1,4 @@
-# TADASHI — Implementation Progress & File Map (Gate G0)
+# TADASHI — Implementation Progress & File Map (Gate G0 – G1.4)
 
 **Updated:** December 3, 2026
 
@@ -6,11 +6,11 @@
 
 ## 1. Branch Map & Verified Checksums
 
-| Branch / Folder | HEAD SHA | Status |
+| Branch / Folder | Base SHA | Status |
 |---|---|---|
 | `main` | `aa1e54bb74be1d8ccbc79b420a4130f773f48833` | Stable standalone Windows production baseline (untouched). |
-| `feat/pc-agent-m0-p0` (`Tadashi/`) | `1a92ab79045751b63840d905e04b696145f2c05e` + G0 docs | PC M0/P0 + M1 trusted executor complete; Gate G0 complete. |
-| `android` (`android/`) | `a1a7cb0b26a8268357cce4c2f4a837621773deb5` + G0 docs | Android M0/M1 Capacitor foundation + debug APK built (`4.53 MB`); hardware device test pending. |
+| `feat/pc-agent-m0-p0` (`Tadashi/`) | `2375fae98d6377874092c3bf83aebfd1d33892b3` + G1 docs | PC M0/P0 + M1 + G1.1 SQLite WAL `MasterStore` + G1.2 `/v1` sync gateway & QR pairing complete. |
+| `android` (`android/`) | `d1e3b84740a2ac6ce24b43e9d5a11df4d176c79e` + G1.3/G1.4 | Android M0/M1 + G1.0 Node 24 Actions + G1.3 SQLCipher encrypted replica & WorkManager + G1.4 Contract V1 sync; debug APK built (`28.23 MB`); physical hardware test pending. |
 | `desktop` | `382a56f5275283d45ee7f4e080bdeffb083034f3` | Legacy frontend branch (untouched). |
 
 ---
@@ -27,38 +27,45 @@
 
 ---
 
-## 3. Baseline Test Status (Gate G0)
+## 3. Verification Status (G0 – G1.4)
 
 - **PC (`feat/pc-agent-m0-p0`):**
-  - `node scripts/test-p0-security.js` → **7/7 PASSED**
-  - `node scripts/test-pc-agent-m1.js` → **8/8 PASSED**
+  - `npm run build` → **PASS** (`dist/` assembled)
   - `node scripts/audit-check.js` → **PASS**
   - `node scripts/backup-restore-drill.js` → **PASS**
-- **Android (`android`):**
+  - `node scripts/test-cross-device-contract.js` → **PASS**
+  - `node scripts/test-p0-security.js` → **7/7 PASSED**
+  - `node scripts/test-pc-agent-m1.js` → **8/8 PASSED**
+  - `node scripts/test-g1-master-migration.js` → **8/8 PASSED** (`node:sqlite` WAL `MasterStore` + schema v3 + transactional migration + `VACUUM INTO`)
+  - `node scripts/test-g1-sync-gateway.js` → **7/7 PASSED** (`/v1` sync gateway, QR pairing, scopes, exact-once `opId`, CAS conflict, restart persistence, immediate revocation)
+  - `node scripts/test-pc-vault.js` → **5/5 PASSED**
+  - `node scripts/test-connectors.js` → **8/8 PASSED**
+- **Android (`android`) & Cross-Device E2E:**
   - `npm run build` → **PASS** (`dist/` assembled)
-  - `npm run test:android` → **6/6 PASSED** (`dist-android/TADASHI-LifeOS-debug.apk` verified)
-  - `adb devices` → **0 attached devices/emulators** (real-device M1 validation still open)
+  - `node scripts/audit-check.js` → **PASS**
+  - `node scripts/test-cross-device-contract.js` → **PASS**
+  - `node scripts/test-phase4.js` → **9/9 PASSED**
+  - `node scripts/test-pc-vault.js` → **5/5 PASSED**
+  - `npm run test:android` → **6/6 PASSED** (`dist-android/TADASHI-LifeOS-debug.apk`, `28.23 MB` / `29,604,667` bytes, SHA256 `F24862EAA66F491A6EBC15118CBA63D685E28CC9F5F766B1BB203B81317AAFA7`)
+  - `node scripts/test-android-g1-sync.js` → **5/5 PASSED** (`TadashiLocalStore` + `TadashiEncryptedDbPlugin.java` SQLCipher + `TadashiSyncWorker.java` WorkManager + fail-closed recovery guards)
+  - `node scripts/test-g1-end-to-end.js` → **7/7 PASSED** (real PC `MasterStore` + `V1Gateway` paired with Android `SyncEngine` + `TadashiLocalStore`)
+  - `adb devices` → **0 attached devices/emulators** (real Android hardware verification open)
 
 ---
 
 ## 4. Gate & Milestone Backlog
 
-| Gate / Milestone | Status | Next Concrete Deliverable |
+| Gate / Milestone | Status | Concrete Deliverable / Notes |
 |---|---|---|
 | **G0 — Audit, Backup & Shared Contracts** | **Done** | Shared `CROSS_DEVICE_CONTRACT_V1.md`, `INTEGRATION_DECISIONS.md`, schemas, restore drill. |
-| **Android M1 Physical Validation** | **Blocked on hardware** | Install `TADASHI-LifeOS-debug.apk` on user's Android device / AVD and verify launch, back button, restart & Keystore persistence. |
-| **G1 — Durable PC Master & `/v1` Sync Gateway** | **Next** | SQLite WAL master DB + migration from JSON vault, QR device pairing, `/v1/sync/push` & `/v1/sync/pull`, Android encrypted SQLite replica. |
+| **G1.0 — Android CI Actions Upgrade** | **Done** | `.github/workflows/android-apk.yml` upgraded to Node 24 compatible actions + runs `test-android-g1-sync.js`. |
+| **G1.1 — Durable PC Master DB (SQLite WAL)** | **Done** | `MasterStore` (`node:sqlite` WAL, schema v3) + idempotent `migrate-g1.js`. |
+| **G1.2 — Trusted `/v1` Sync Gateway & Pairing** | **Done** | Authenticated `/v1/*` sync listener (`server/src/sync/v1-gateway.js`), QR pairing (`<=180s`), push/pull/conflicts, revocation. |
+| **G1.3 — Android Encrypted SQLite Replica** | **Done (Automated / Build)** | `TadashiEncryptedDbPlugin.java` (`sqlcipher-android:4.6.1`, Keystore-wrapped passphrase), `TadashiSyncWorker.java` (WorkManager), `android-local-store.js`. Physical device check pending. |
+| **G1.4 — End-to-End Two-Way Sync & Conflict UI** | **Done (Automated / E2E)** | Contract V1 `SyncEngine` 9-state machine, offline outbox, CAS conflict UI, recovery guard, `test-g1-end-to-end.js` 7/7 pass. |
+| **Android M1 + G1 Physical Validation** | **Blocked on hardware** | Install `TADASHI-LifeOS-debug.apk` on physical Android phone / AVD and verify SQLCipher open/restart persistence, LAN/Tailscale QR pairing, and WorkManager sync. |
 | **PC M2 — Scoped Filesystem Adapter** | **Pending** | `server/src/agent/filesystem-adapter.js` + root grant UI + symlink/traversal tests. |
 | **Android M2 — Gemini Conversational + Voice** | **Pending** | Authenticated Gemini provider + push-to-talk STT + Android TTS. |
 | **PC M3 / Android M3** | **Pending** | Isolated Chrome adapter (PC) + native Android reminders/calendar/app-intent executor. |
 | **PC M4 / Shared M4 / Shared M5** | **Pending** | Antigravity task hub + personal memory UI + real OAuth/Android connectors. |
-| **PC M5 / Shared M6 / M7 / M8** | **Pending** | Multi-step orchestration, full cross-device sync QA, proactive WorkManager alerts, signed release builds. |
-
----
-
-## 5. Dependency Backlog
-
-- **PC G1:** Durable SQLite driver (Node 24 built-in `node:sqlite` or `better-sqlite3` — verify Node `v24.22.1` `node:sqlite` availability with zero native compile issues first!).
-- **PC M3:** `playwright` or Chrome CDP controller using an isolated Tadashi browser profile.
-- **Android G1/M2/M3:** Android encrypted SQLite plugin (SQLCipher/Keystore-encrypted DB), native SpeechRecognizer/TTS bridge, WorkManager & Calendar/Notification permission flows.
-- **Transport (G1/M6):** Tailscale / local TLS certificate configuration for Android↔PC sync without public port exposure.
+| **PC M5 / Shared M6 / M7 / M8** | **Pending** | Multi-step orchestration, real-device cross-device soak QA, proactive WorkManager notifications, signed release builds. |

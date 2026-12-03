@@ -59,8 +59,13 @@ function main() {
     process.exit(1);
   }
 
+  const os = require('os');
+  const gradleHome = process.env.GRADLE_USER_HOME || (
+    process.env.CI ? undefined : path.join(process.env.LOCALAPPDATA || os.homedir(), 'TADASHI-LifeOS', 'gradle-home')
+  );
   const env = {
     ...process.env,
+    ...(gradleHome ? { GRADLE_USER_HOME: gradleHome } : {}),
     JAVA_HOME: jdk,
     ANDROID_HOME: sdk,
     ANDROID_SDK_ROOT: sdk,

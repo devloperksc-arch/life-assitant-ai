@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(TadashiSecureStoragePlugin.class);
+        registerPlugin(TadashiEncryptedDbPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Configure WebView to bridge audio capture permission requests cleanly when granted

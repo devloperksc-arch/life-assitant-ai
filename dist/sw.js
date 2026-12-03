@@ -3,7 +3,7 @@
 // Network-first for HTML, Cache-first for versioned assets
 // ============================================================
 
-const BUILD_ID = 'a1a7cb0';
+const BUILD_ID = 'd1e3b84';
 const CACHE_NAME = `tadashi-shell-${BUILD_ID}-v5.23`;
 
 const PRECACHE_ASSETS = [

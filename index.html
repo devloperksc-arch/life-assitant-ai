@@ -307,6 +307,7 @@
   <script defer src="js/assistant/reactor-ui.js?v=5.20"></script>
   <script defer src="js/assistant/ai-router.js?v=5.15"></script>
   <script defer src="js/assistant/scheduler.js?v=5.15"></script>
+  <script defer src="js/assistant/android-local-store.js?v=1.0"></script>
   <script defer src="js/assistant/sync-engine.js?v=5.15"></script>
   <script defer src="js/assistant/memory.js?v=5.15"></script>
   <script defer src="js/assistant/skill-runtime.js?v=5.15"></script>
@@ -1413,7 +1414,7 @@
 <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
 <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
 </span>
-<span class="text-slate-300 font-medium text-[10px]">Optimal</span>
+<span id="mobile-sync-status-label" class="text-slate-300 font-medium text-[10px]">Optimal</span>
 <span class="text-slate-600">|</span>
 <span class="text-cyan-400 font-bold text-[10px]">84<span class="text-slate-500 font-normal">/100</span></span>
 </div>
@@ -3394,8 +3395,22 @@
       const text = inp.value.trim();
       const domainVal = domain ? domain.value : 'tasks';
       const domainLabel = domain ? domain.options[domain.selectedIndex].text : 'Task';
+      let added = null;
       if (typeof DB !== 'undefined' && DB.tasks) {
-        DB.tasks.add({ title: text, priority: 'medium', project: domainVal });
+        added = DB.tasks.add({ title: text, priority: 'medium', project: domainVal });
+      }
+      if (window.SyncEngine && typeof window.SyncEngine.recordLocalMutation === 'function') {
+        const eid = `tasks_${String((added && added.id) || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        window.SyncEngine.recordLocalMutation({
+          entityId: eid,
+          domain: 'tasks',
+          operation: 'create',
+          content: added || { id: eid, title: text, project: domainVal, status: 'pending' }
+        }).then(() => {
+          if (window.SyncEngine.getSessionToken && window.SyncEngine.getSessionToken()) {
+            window.SyncEngine.syncNow().catch(() => {});
+          }
+        }).catch(() => {});
       }
       inp.value = '';
       closeQuickAdd();

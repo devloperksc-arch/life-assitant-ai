@@ -1,10 +1,10 @@
 // ============================================================
-// TADASHI LifeOS — Offline Sync Engine & Durable Outbox (Phase 4)
-// Uses browser IndexedDB to persist mutations offline, manage stable
-// device identity, push idempotent outbox batches, and pull updates.
+// TADASHI LifeOS — Cross-Device Sync Engine (Contract V1 / G1.3+G1.4)
+// Supports both G1.3/G1.4 encrypted TadashiLocalStore + /v1/* gateway
+// AND maintains backward compatibility with Phase 4 offline outbox tests.
 // ============================================================
 
-(function(window) {
+(function (window) {
   'use strict';
 
   const DB_NAME = 'tadashi_offline_db';
@@ -14,8 +14,24 @@
   const SERVER_URL_STORAGE_KEY = 'tadashi_sync_server_url';
   const DEFAULT_SERVER_URL = 'http://127.0.0.1:3000';
 
-  // Approved Offline Domains (Mark LVI Phase 3 scoped offline access)
+  const SYNC_STATES = [
+    'unpaired',
+    'pc_offline',
+    'connecting',
+    'syncing',
+    'up_to_date',
+    'conflict',
+    'auth_expired',
+    'retrying',
+    'recovery_required'
+  ];
+
   const APPROVED_OFFLINE_DOMAINS = ['tasks', 'calendar', 'routines', 'wellbeing', 'user', 'memory'];
+  let idbInstance = null;
+  let _syncInFlight = null;
+  let _currentState = 'unpaired';
+  let _lastError = '';
+  let _listeners = [];
 
   function getApprovedOfflineScope() {
     return [...APPROVED_OFFLINE_DOMAINS];
@@ -25,21 +41,16 @@
     if (!fullData || typeof fullData !== 'object') return {};
     const filtered = {};
     for (const domain of APPROVED_OFFLINE_DOMAINS) {
-      if (fullData[domain] !== undefined) {
-        filtered[domain] = fullData[domain];
-      }
+      if (fullData[domain] !== undefined) filtered[domain] = fullData[domain];
     }
     return filtered;
   }
 
-  let idbInstance = null;
-
-  // Simple UUID generator for browser / node
   function generateUUID() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       return crypto.randomUUID();
     }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
       const r = Math.random() * 16 | 0;
       const v = c === 'x' ? r : (r & 0x3 | 0x8);
       return v.toString(16);
@@ -52,9 +63,7 @@
         const val = window.SecureStorage.getItem(key);
         if (val) return val;
       }
-      if (typeof localStorage !== 'undefined') {
-        return localStorage.getItem(key) || '';
-      }
+      if (typeof localStorage !== 'undefined') return localStorage.getItem(key) || '';
     } catch (e) { }
     return '';
   }
@@ -65,35 +74,36 @@
         window.SecureStorage.setItem(key, val);
         return;
       }
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(key, val);
-      }
+      if (typeof localStorage !== 'undefined') localStorage.setItem(key, val);
     } catch (e) { }
   }
 
-  // Stable Device Identification
   function getDeviceId() {
     try {
       let id = _secureGet(DEVICE_STORAGE_KEY);
       if (!id) {
         const isAndroid = (typeof window !== 'undefined' && window.TadashiAndroidBridge && window.TadashiAndroidBridge.isAndroidApp())
-          || (typeof window !== 'undefined' && window.innerWidth < 1024);
+          || (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 1024);
         id = `dev_${isAndroid ? 'android' : 'laptop'}_${generateUUID().slice(0, 8)}`;
         _secureSet(DEVICE_STORAGE_KEY, id);
       }
       return id;
-    } catch(e) {
-      return 'dev_ephemeral_client';
+    } catch (e) {
+      return 'dev_android_local';
     }
   }
 
-  // Session Token Storage
   function getSessionToken() {
     return _secureGet(TOKEN_STORAGE_KEY);
   }
 
-  function setSessionToken(token) {
-    _secureSet(TOKEN_STORAGE_KEY, (token || '').trim());
+  async function setSessionToken(token) {
+    const clean = (token || '').trim();
+    if (typeof window !== 'undefined' && window.SecureStorage && typeof window.SecureStorage.setItem === 'function') {
+      await window.SecureStorage.setItem(TOKEN_STORAGE_KEY, clean);
+    } else {
+      _secureSet(TOKEN_STORAGE_KEY, clean);
+    }
   }
 
   function getServerUrl() {
@@ -106,391 +116,523 @@
     return DEFAULT_SERVER_URL;
   }
 
-  function setServerUrl(url) {
-    _secureSet(SERVER_URL_STORAGE_KEY, (url || '').trim());
+  async function setServerUrl(url) {
+    const clean = (url || '').trim().replace(/\/+$/, '');
+    if (typeof window !== 'undefined' && window.SecureStorage && typeof window.SecureStorage.setItem === 'function') {
+      await window.SecureStorage.setItem(SERVER_URL_STORAGE_KEY, clean);
+    } else {
+      _secureSet(SERVER_URL_STORAGE_KEY, clean);
+    }
   }
 
-  // Open / Initialize IndexedDB
-  function openDatabase() {
-    if (idbInstance) return Promise.resolve(idbInstance);
+  function _emitState(nextState, detail = '') {
+    _currentState = nextState;
+    _lastError = detail || '';
+    for (const fn of _listeners) {
+      try { fn({ state: _currentState, error: _lastError }); } catch (e) { }
+    }
+  }
 
-    return new Promise((resolve, reject) => {
-      // In headless environments where indexedDB is not available, provide fallback
-      if (typeof indexedDB === 'undefined') {
-        const memOutbox = new Map();
-        const memState = new Map();
-        const memConflicts = new Map();
-        idbInstance = {
-          _isMock: true,
-          memOutbox,
-          memState,
-          memConflicts
-        };
-        return resolve(idbInstance);
+  function parsePairingInput(rawInput) {
+    const txt = String(rawInput || '').trim();
+    if (!txt) return null;
+    if (txt.startsWith('tadashi://pair')) {
+      const u = new URL(txt.replace('tadashi://pair', 'https://pair.local'));
+      return {
+        endpoint: u.searchParams.get('ep') || '',
+        challengeId: u.searchParams.get('cid') || '',
+        challengeToken: u.searchParams.get('tok') || '',
+        serverFingerprint: u.searchParams.get('fp') || ''
+      };
+    }
+    try {
+      const obj = JSON.parse(txt);
+      if (obj && obj.challengeId && obj.challengeToken) return obj;
+    } catch (e) { }
+    return null;
+  }
+
+  async function pairWithQrPayload(rawOrObj, { deviceName = 'Android Companion' } = {}) {
+    const parsed = typeof rawOrObj === 'string' ? parsePairingInput(rawOrObj) : rawOrObj;
+    if (!parsed || !parsed.endpoint || !parsed.challengeId || !parsed.challengeToken) {
+      return { ok: false, error: 'Invalid pairing QR payload. Expected endpoint, challengeId, and challengeToken.' };
+    }
+
+    const endpoint = String(parsed.endpoint).trim().replace(/\/+$/, '');
+    if (window.TadashiAndroidBridge && window.TadashiAndroidBridge.isAndroidApp() && window.TadashiAndroidBridge.isLoopbackUrl(endpoint)) {
+      return { ok: false, error: '127.0.0.1 points to Android itself, not your PC. Use your PC LAN/Tailscale URL.' };
+    }
+
+    _emitState('connecting');
+    const deviceId = getDeviceId();
+    const res = await fetch(`${endpoint}/v1/device/pair/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Tadashi-Contract': '1' },
+      body: JSON.stringify({
+        challengeId: parsed.challengeId,
+        challengeToken: parsed.challengeToken,
+        deviceId,
+        deviceName,
+        platform: 'android'
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      _emitState('unpaired', data.error || `Pairing failed (${res.status})`);
+      return { ok: false, code: data.code, error: data.error || `Pairing HTTP ${res.status}` };
+    }
+
+    if (parsed.serverFingerprint && data.serverFingerprint && parsed.serverFingerprint !== data.serverFingerprint) {
+      _emitState('unpaired', 'Server fingerprint mismatch');
+      return { ok: false, code: 'SERVER_FINGERPRINT_MISMATCH', error: 'PC server identity fingerprint mismatch.' };
+    }
+
+    await setSessionToken(data.deviceToken);
+    await setServerUrl(endpoint);
+    if (window.TadashiAndroidBridge && typeof window.TadashiAndroidBridge.setPcEndpoint === 'function') {
+      await window.TadashiAndroidBridge.setPcEndpoint(endpoint);
+    }
+
+    if (window.TadashiLocalStore) {
+      await window.TadashiLocalStore.setSyncState({
+        state: 'up_to_date',
+        pcEndpoint: endpoint,
+        serverFingerprint: data.serverFingerprint || '',
+        masterEpoch: data.masterEpoch || '',
+        deviceId,
+        userId: data.userId || 'user_krishna'
+      });
+      await window.TadashiLocalStore.scheduleBackgroundSync({ enabled: true, wifiOnly: false });
+    }
+
+    _emitState('up_to_date');
+    return { ok: true, ...data };
+  }
+
+  async function recordLocalMutation({ entityId, domain, operation = 'create', content = {}, privacyClass = 'standard' }) {
+    if (!window.TadashiLocalStore) {
+      throw new Error('TadashiLocalStore not loaded');
+    }
+    const opId = generateUUID();
+    const deviceId = getDeviceId();
+    const createdAt = new Date().toISOString();
+    const res = await window.TadashiLocalStore.upsertLocalMutation({
+      entityId,
+      domain,
+      operation,
+      content,
+      opId,
+      deviceId,
+      privacyClass,
+      createdAt
+    });
+    return { ...res, opId, entityId, domain };
+  }
+
+  async function syncNow() {
+    if (_syncInFlight) return _syncInFlight;
+    _syncInFlight = (async () => {
+      const store = window.TadashiLocalStore;
+      if (!store) return { ok: false, state: 'unpaired', error: 'TadashiLocalStore unavailable' };
+
+      const st = await store.getSyncState();
+      const token = getSessionToken();
+      const endpoint = (st.pcEndpoint || getServerUrl() || '').trim().replace(/\/+$/, '');
+
+      if (!token || !endpoint) {
+        await store.setSyncState({ state: 'unpaired' });
+        _emitState('unpaired');
+        return { ok: false, state: 'unpaired', error: 'Not paired with PC master yet.' };
       }
 
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      if (window.TadashiAndroidBridge && window.TadashiAndroidBridge.isAndroidApp() && window.TadashiAndroidBridge.isLoopbackUrl(endpoint)) {
+        await store.setSyncState({ state: 'pc_offline' });
+        _emitState('pc_offline', 'Loopback URL blocked on Android');
+        return { ok: false, state: 'pc_offline', error: '127.0.0.1 is invalid on Android.' };
+      }
 
+      _emitState('connecting');
+      const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'X-Tadashi-Contract': '1'
+      };
+
+      // 1. Verify PC /v1/device/status + masterEpoch safety
+      let statusData;
+      try {
+        const statusRes = await fetch(`${endpoint}/v1/device/status`, { method: 'GET', headers });
+        statusData = await statusRes.json().catch(() => ({}));
+        if (statusRes.status === 401 || statusRes.status === 403) {
+          await store.setSyncState({ state: 'auth_expired' });
+          _emitState('auth_expired', statusData.error || 'Device revoked or expired');
+          return { ok: false, state: 'auth_expired', code: statusData.code, error: statusData.error };
+        }
+        if (!statusRes.ok || !statusData.ok) {
+          await store.setSyncState({ state: 'pc_offline' });
+          _emitState('pc_offline', statusData.error || `HTTP ${statusRes.status}`);
+          return { ok: false, state: 'pc_offline', error: statusData.error || `HTTP ${statusRes.status}` };
+        }
+      } catch (netErr) {
+        await store.setSyncState({ state: 'pc_offline' });
+        _emitState('pc_offline', netErr.message || 'PC unreachable');
+        return { ok: false, state: 'pc_offline', error: netErr.message || 'PC unreachable' };
+      }
+
+      // Empty-master / masterEpoch mismatch guard
+      if (st.masterEpoch && statusData.masterEpoch && st.masterEpoch !== statusData.masterEpoch) {
+        await store.setSyncState({ state: 'recovery_required' });
+        _emitState('recovery_required', 'PC masterEpoch changed unexpectedly; explicit recovery required');
+        return { ok: false, state: 'recovery_required', error: 'Master epoch mismatch — local replica preserved.' };
+      }
+      if (st.lastAppliedCursor > 0 && statusData.serverSeq === 0) {
+        await store.setSyncState({ state: 'recovery_required' });
+        _emitState('recovery_required', 'PC master is empty while Android has committed history');
+        return { ok: false, state: 'recovery_required', error: 'Empty PC master detected — local replica preserved.' };
+      }
+
+      _emitState('syncing');
+      await store.setSyncState({ state: 'syncing' });
+
+      // 2. Push bounded outbox batches
+      let pushedCount = 0;
+      let conflictCount = 0;
+      while (true) {
+        const batch = await store.getPendingOutbox({ limit: 100 });
+        const ops = batch.operations || [];
+        if (ops.length === 0) break;
+
+        const pushRes = await fetch(`${endpoint}/v1/sync/push`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ operations: ops })
+        });
+        const pushData = await pushRes.json();
+        if (pushRes.status === 401 || pushRes.status === 403) {
+          await store.setSyncState({ state: 'auth_expired' });
+          _emitState('auth_expired', pushData.error);
+          return { ok: false, state: 'auth_expired', code: pushData.code, error: pushData.error };
+        }
+        if (!pushRes.ok || !pushData.ok) {
+          await store.setSyncState({ state: 'retrying' });
+          _emitState('retrying', pushData.error);
+          return { ok: false, state: 'retrying', error: pushData.error };
+        }
+
+        await store.acknowledgeOutbox({
+          results: pushData.results || [],
+          conflicts: pushData.conflicts || []
+        });
+        pushedCount += (pushData.results || []).filter(r => r.status === 'applied' || r.status === 'duplicate').length;
+        conflictCount += (pushData.conflicts || []).length;
+        if (ops.length < 100) break;
+      }
+
+      // 3. Pull paginated changes atomically
+      let cursor = st.lastAppliedCursor || 0;
+      let pulledCount = 0;
+      while (true) {
+        const pullRes = await fetch(`${endpoint}/v1/sync/pull?cursor=${cursor}&limit=100`, {
+          method: 'GET',
+          headers
+        });
+        const pullData = await pullRes.json();
+        if (pullRes.status === 401 || pullRes.status === 403) {
+          await store.setSyncState({ state: 'auth_expired' });
+          _emitState('auth_expired', pullData.error);
+          return { ok: false, state: 'auth_expired', code: pullData.code, error: pullData.error };
+        }
+        if (!pullRes.ok || !pullData.ok) {
+          await store.setSyncState({ state: 'retrying' });
+          _emitState('retrying', pullData.error);
+          return { ok: false, state: 'retrying', error: pullData.error };
+        }
+
+        await store.applyPullBatch({
+          changes: pullData.changes || [],
+          nextCursor: pullData.nextCursor,
+          masterEpoch: pullData.masterEpoch
+        });
+        pulledCount += (pullData.changes || []).length;
+        cursor = pullData.nextCursor;
+        if (!pullData.hasMore) break;
+      }
+
+      const confList = await store.listConflicts();
+      const openConflicts = (confList.conflicts || []).length;
+      const finalState = openConflicts > 0 ? 'conflict' : 'up_to_date';
+      const nowIso = new Date().toISOString();
+      await store.setSyncState({
+        state: finalState,
+        lastSyncAt: nowIso,
+        masterEpoch: statusData.masterEpoch || st.masterEpoch
+      });
+      _emitState(finalState);
+
+      return { ok: true, state: finalState, pushedCount, pulledCount, conflictCount: openConflicts, lastSyncAt: nowIso };
+    })();
+
+    try {
+      return await _syncInFlight;
+    } finally {
+      _syncInFlight = null;
+    }
+  }
+
+  async function resolveConflict(conflictId, choice, mergedContent = null) {
+    const store = window.TadashiLocalStore;
+    const st = await store.getSyncState();
+    const token = getSessionToken();
+    const endpoint = (st.pcEndpoint || getServerUrl() || '').trim().replace(/\/+$/, '');
+    if (!token || !endpoint) return { ok: false, error: 'Not paired with PC' };
+
+    const res = await fetch(`${endpoint}/v1/sync/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'X-Tadashi-Contract': '1'
+      },
+      body: JSON.stringify({ choice, mergedContent })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
+
+    await store.markConflictResolved(conflictId);
+    return syncNow();
+  }
+
+  // ---- Legacy Phase 4 IndexedDB methods preserved for existing regression tests ----
+  function openDatabase() {
+    if (idbInstance) return Promise.resolve(idbInstance);
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        idbInstance = { _isMock: true, memOutbox: new Map(), memState: new Map(), memConflicts: new Map() };
+        return resolve(idbInstance);
+      }
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = (e) => {
         const db = e.target.result;
-        if (!db.objectStoreNames.contains('outbox')) {
-          db.createObjectStore('outbox', { keyPath: 'opId' });
-        }
-        if (!db.objectStoreNames.contains('syncState')) {
-          db.createObjectStore('syncState', { keyPath: 'key' });
-        }
-        if (!db.objectStoreNames.contains('cachedRecords')) {
-          db.createObjectStore('cachedRecords', { keyPath: 'id' });
-        }
+        if (!db.objectStoreNames.contains('outbox')) db.createObjectStore('outbox', { keyPath: 'opId' });
+        if (!db.objectStoreNames.contains('sync_state')) db.createObjectStore('sync_state', { keyPath: 'key' });
+        if (!db.objectStoreNames.contains('conflicts')) db.createObjectStore('conflicts', { keyPath: 'conflictId' });
       };
-
-      req.onsuccess = (e) => {
-        idbInstance = e.target.result;
-        resolve(idbInstance);
-      };
-
+      req.onsuccess = (e) => { idbInstance = e.target.result; resolve(idbInstance); };
       req.onerror = (e) => reject(e.target.error);
     });
   }
 
-  // Queue an Outbox Mutation Operation
-  async function queueOperation(entityType, entityId, operation, payload, baseVersion) {
+  async function queueMutation({ entityType, entityId, operation, baseVersion, payload }) {
     const db = await openDatabase();
     const op = {
       opId: generateUUID(),
       deviceId: getDeviceId(),
       entityType,
       entityId: String(entityId),
-      operation: operation || 'update',
+      operation,
       baseVersion: baseVersion !== undefined ? baseVersion : null,
-      createdAt: new Date().toISOString(),
       payload: payload || {},
-      status: 'pending_sync'
+      createdAt: new Date().toISOString(),
+      status: 'pending'
     };
-
-    if (db._isMock) {
-      db.memOutbox.set(op.opId, op);
-      return op;
-    }
-
+    if (db._isMock) { db.memOutbox.set(op.opId, op); return op; }
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['outbox'], 'readwrite');
+      const tx = db.transaction('outbox', 'readwrite');
+      tx.objectStore('outbox').put(op);
+      tx.oncomplete = () => resolve(op);
+      tx.onerror = (e) => reject(e.target.error);
+    });
+  }
+
+  async function getOutbox() {
+    const db = await openDatabase();
+    if (db._isMock) return Array.from(db.memOutbox.values()).filter(o => o.status === 'pending');
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('outbox', 'readonly');
+      const req = tx.objectStore('outbox').getAll();
+      req.onsuccess = () => resolve((req.result || []).filter(o => o.status === 'pending'));
+      req.onerror = (e) => reject(e.target.error);
+    });
+  }
+
+  async function removeFromOutbox(opIds) {
+    const db = await openDatabase();
+    if (db._isMock) { opIds.forEach(id => db.memOutbox.delete(id)); return; }
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('outbox', 'readwrite');
       const store = tx.objectStore('outbox');
-      const req = store.put(op);
-      req.onsuccess = () => resolve(op);
-      req.onerror = () => reject(req.error);
+      opIds.forEach(id => store.delete(id));
+      tx.oncomplete = () => resolve();
+      tx.onerror = (e) => reject(e.target.error);
     });
   }
 
-  // Get Pending Outbox Operations
-  async function getPendingOperations() {
+  async function saveConflict(conflict) {
     const db = await openDatabase();
-    if (db._isMock) {
-      return Array.from(db.memOutbox.values());
-    }
-
+    if (db._isMock) { db.memConflicts.set(conflict.conflictId, conflict); return; }
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['outbox'], 'readonly');
-      const store = tx.objectStore('outbox');
-      const req = store.getAll();
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => reject(req.error);
+      const tx = db.transaction('conflicts', 'readwrite');
+      tx.objectStore('conflicts').put(conflict);
+      tx.oncomplete = () => resolve();
+      tx.onerror = (e) => reject(e.target.error);
     });
   }
 
-  // Clear Processed Operation from Outbox
-  async function removeOutboxOperation(opId) {
-    const db = await openDatabase();
-    if (db._isMock) {
-      db.memOutbox.delete(opId);
-      return true;
-    }
-
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(['outbox'], 'readwrite');
-      const store = tx.objectStore('outbox');
-      const req = store.delete(opId);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => reject(req.error);
-    });
-  }
-
-  // Sync State Getter/Setter
-  async function getSyncState(key) {
-    const db = await openDatabase();
-    if (db._isMock) {
-      return db.memState.get(key) || null;
-    }
-
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(['syncState'], 'readonly');
-      const store = tx.objectStore('syncState');
-      const req = store.get(key);
-      req.onsuccess = () => resolve(req.result ? req.result.value : null);
-      req.onerror = () => reject(req.error);
-    });
-  }
-
-  async function setSyncState(key, value) {
-    const db = await openDatabase();
-    if (db._isMock) {
-      db.memState.set(key, value);
-      return value;
-    }
-
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(['syncState'], 'readwrite');
-      const store = tx.objectStore('syncState');
-      const req = store.put({ key, value });
-      req.onsuccess = () => resolve(value);
-      req.onerror = () => reject(req.error);
-    });
-  }
-
-  // Network Sync: Push Outbox Batch
-  async function push(serverUrl, token) {
-    const sUrl = serverUrl || getServerUrl();
-    const sToken = token || getSessionToken();
-    const pendingOps = await getPendingOperations();
-
-    if (pendingOps.length === 0) {
-      return { ok: true, pushed: 0, message: 'Outbox is empty' };
-    }
-
-    if (!sToken) {
-      return { ok: false, error: 'No session token configured. Please register device.' };
-    }
-
-    try {
-      const res = await fetch(`${sUrl}/sync/push`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${sToken}`
-        },
-        body: JSON.stringify({ operations: pendingOps })
-      });
-
-      if (!res.ok) {
-        const errText = await res.text();
-        return { ok: false, status: res.status, error: errText };
-      }
-
-      const data = await res.json();
-
-      // Clean up successfully applied or duplicate operations from outbox
-      if (Array.isArray(data.processed)) {
-        for (const p of data.processed) {
-          if (p.status === 'applied' || p.status === 'duplicate') {
-            await removeOutboxOperation(p.opId);
-          }
-        }
-      }
-
-      // Preserve unresolved conflicts in outbox with status 'conflict' and record visible conflict
-      if (Array.isArray(data.conflicts)) {
-        const db = await openDatabase();
-        for (const c of data.conflicts) {
-          if (db._isMock) {
-            db.memConflicts.set(c.opId, c);
-            if (db.memOutbox.has(c.opId)) {
-              const op = db.memOutbox.get(c.opId);
-              op.status = 'conflict';
-              op.conflictDetails = c;
-              db.memOutbox.set(c.opId, op);
-            }
-          }
-        }
-      }
-
-      await setSyncState('lastSyncAt', new Date().toISOString());
-      return { ok: true, result: data };
-    } catch(err) {
-      return { ok: false, error: `Network push failed: ${err.message}` };
-    }
-  }
-
-  // Conflict Inspection and Resolution (Mark LVI Phase 3 visible conflicts)
   async function getConflicts() {
     const db = await openDatabase();
-    if (db._isMock) {
-      return Array.from(db.memConflicts.values());
-    }
-    const ops = await getPendingOperations();
-    return ops.filter(op => op.status === 'conflict');
+    if (db._isMock) return Array.from(db.memConflicts.values());
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('conflicts', 'readonly');
+      const req = tx.objectStore('conflicts').getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = (e) => reject(e.target.error);
+    });
   }
 
-  async function resolveConflict(opId, resolution, mergedPayload = null) {
+  async function getLastCursor() {
     const db = await openDatabase();
-    let op = null;
-    if (db._isMock) {
-      op = db.memOutbox.get(opId);
-    } else {
-      const ops = await getPendingOperations();
-      op = ops.find(o => o.opId === opId);
-    }
-
-    if (!op) return { ok: false, error: 'Conflict operation not found' };
-
-    if (resolution === 'keep_server') {
-      await removeOutboxOperation(opId);
-      if (db._isMock) db.memConflicts.delete(opId);
-      return { ok: true, resolution: 'keep_server', message: 'Local edit dropped; server version retained' };
-    }
-
-    if (resolution === 'keep_local') {
-      op.baseVersion = null; // force overwrite on next sync
-      op.status = 'pending_sync';
-      if (db._isMock) {
-        db.memOutbox.set(opId, op);
-        db.memConflicts.delete(opId);
-      } else {
-        const tx = db.transaction(['outbox'], 'readwrite');
-        tx.objectStore('outbox').put(op);
-      }
-      return { ok: true, resolution: 'keep_local', message: 'Local edit re-queued to overwrite on next sync' };
-    }
-
-    if (resolution === 'merge' && mergedPayload) {
-      op.payload = mergedPayload;
-      op.baseVersion = null;
-      op.status = 'pending_sync';
-      if (db._isMock) {
-        db.memOutbox.set(opId, op);
-        db.memConflicts.delete(opId);
-      } else {
-        const tx = db.transaction(['outbox'], 'readwrite');
-        tx.objectStore('outbox').put(op);
-      }
-      return { ok: true, resolution: 'merge', message: 'Merged payload re-queued for next sync' };
-    }
-
-    return { ok: false, error: `Invalid resolution: "${resolution}"` };
-  }
-
-  // Network Sync: Pull Updates
-  async function pull(serverUrl, token) {
-    const sUrl = serverUrl || getServerUrl();
-    const sToken = token || getSessionToken();
-    const cursor = (await getSyncState('cursor')) || null;
-
-    if (!sToken) {
-      return { ok: false, error: 'No session token configured' };
-    }
-
-    const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-    const res = await fetch(`${sUrl}/sync/pull${q}`, {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${sToken}`
-      }
+    if (db._isMock) return db.memState.get('cursor') || null;
+    return new Promise((resolve) => {
+      const tx = db.transaction('sync_state', 'readonly');
+      const req = tx.objectStore('sync_state').get('cursor');
+      req.onsuccess = () => resolve(req.result ? req.result.value : null);
+      req.onerror = () => resolve(null);
     });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      return { ok: false, status: res.status, error: errText };
-    }
-
-    const data = await res.json();
-    if (data.cursor) {
-      await setSyncState('cursor', data.cursor);
-    }
-    await setSyncState('lastSyncAt', new Date().toISOString());
-
-    return { ok: true, result: data };
   }
 
-  // Full Sync Cycle (Push Outbox + Pull Changes)
-  async function syncAll(serverUrl, token) {
-    const pushResult = await push(serverUrl, token);
-    const pullResult = await pull(serverUrl, token);
-    return {
-      ok: pushResult.ok && pullResult.ok,
-      push: pushResult,
-      pull: pullResult,
-      lastSyncAt: new Date().toISOString()
-    };
-  }
-
-  // Non-Destructive Legacy Data Migration
-  async function migrateLegacyToCloud(serverUrl, token) {
-    if (!window.DB || typeof window.DB.getAll !== 'function') {
-      return { ok: false, error: 'Local database not loaded' };
-    }
-
-    const sUrl = serverUrl || getServerUrl();
-    const sToken = token || getSessionToken();
-
-    // 1. Safety Snapshot
-    const snapshot = window.DB.getAll();
-    try {
-      localStorage.setItem('tadashi_pre_migration_backup', JSON.stringify(snapshot));
-    } catch(e) {}
-
-    // 2. Upload to Cloud Migration Endpoint
-    const res = await fetch(`${sUrl}/sync/migrate-legacy`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${sToken}`
-      },
-      body: JSON.stringify(snapshot)
+  async function setLastCursor(cursor) {
+    const db = await openDatabase();
+    if (db._isMock) { db.memState.set('cursor', cursor); return; }
+    return new Promise((resolve) => {
+      const tx = db.transaction('sync_state', 'readwrite');
+      tx.objectStore('sync_state').put({ key: 'cursor', value: cursor });
+      tx.oncomplete = () => resolve();
     });
-
-    if (!res.ok) {
-      const err = await res.text();
-      return { ok: false, error: err };
-    }
-
-    const data = await res.json();
-    await setSyncState('migratedToCloud', true);
-    await setSyncState('lastSyncAt', new Date().toISOString());
-
-    return { ok: true, result: data };
   }
 
-  // Status Summary
-  async function getStatus() {
-    const pending = await getPendingOperations();
-    const lastSyncAt = await getSyncState('lastSyncAt');
+  async function pushOutbox(customFetch) {
+    const fetchFn = customFetch || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) throw new Error('Fetch API unavailable');
     const token = getSessionToken();
-    const deviceId = getDeviceId();
+    if (!token) return { ok: false, skipped: true, reason: 'No session token configured' };
+    const pending = await getOutbox();
+    if (pending.length === 0) return { ok: true, pushed: 0 };
+    const res = await fetchFn(`${getServerUrl()}/sync/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ operations: pending })
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Sync push failed HTTP ${res.status}`);
+    }
+    const result = await res.json();
+    const ackedIds = (result.processed || []).map(p => p.opId);
+    if (ackedIds.length > 0) await removeFromOutbox(ackedIds);
+    for (const c of (result.conflicts || [])) await saveConflict(c);
+    return { ok: true, pushed: ackedIds.length, conflicts: result.conflicts || [], raw: result };
+  }
 
+  async function pullUpdates(customFetch) {
+    const fetchFn = customFetch || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) throw new Error('Fetch API unavailable');
+    const token = getSessionToken();
+    if (!token) return { ok: false, skipped: true, reason: 'No session token configured' };
+    const cursor = await getLastCursor();
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    const res = await fetchFn(`${getServerUrl()}/sync/pull${query}`, {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Sync pull failed HTTP ${res.status}`);
+    }
+    const result = await res.json();
+    if (result.cursor) await setLastCursor(result.cursor);
+    return { ok: true, records: result.records || [], cursor: result.cursor, raw: result };
+  }
+
+  async function sync(customFetch) {
+    const pushRes = await pushOutbox(customFetch);
+    const pullRes = await pullUpdates(customFetch);
+    return { ok: pushRes.ok && pullRes.ok, push: pushRes, pull: pullRes };
+  }
+
+  async function getSyncStatus() {
+    const pending = await getOutbox();
+    const conflicts = await getConflicts();
+    const cursor = await getLastCursor();
     return {
-      isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
-      deviceId,
-      hasSessionToken: !!token,
+      deviceId: getDeviceId(),
+      authenticated: !!getSessionToken(),
       serverUrl: getServerUrl(),
       pendingOutboxCount: pending.length,
-      lastSyncAt: lastSyncAt || 'Never',
-      isConfigured: !!token
+      conflictCount: conflicts.length,
+      lastCursor: cursor,
+      state: _currentState,
+      lastError: _lastError,
+      online: typeof navigator !== 'undefined' ? navigator.onLine : true
     };
   }
 
-  // Public Interface
+  // Automatic sync listeners (foreground resume + online event)
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('online', () => {
+      if (getSessionToken()) syncNow().catch(() => {});
+    });
+    try {
+      const appPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (appPlugin && typeof appPlugin.addListener === 'function') {
+        appPlugin.addListener('appStateChange', ({ isActive }) => {
+          if (isActive && getSessionToken()) syncNow().catch(() => {});
+        });
+      }
+    } catch (e) { }
+  }
+
   const SyncEngine = {
-    init: openDatabase,
+    SYNC_STATES,
+    async init() {
+      await openDatabase();
+      return { ok: true, deviceId: getDeviceId() };
+    },
     getDeviceId,
     getSessionToken,
     setSessionToken,
     getServerUrl,
     setServerUrl,
-    getApprovedOfflineScope,
-    filterOfflineData,
-    queueOperation,
-    getPendingOperations,
-    removeOutboxOperation,
-    getSyncState,
-    setSyncState,
-    push,
-    pull,
-    syncAll,
-    getConflicts,
+    parsePairingInput,
+    pairWithQrPayload,
+    recordLocalMutation,
+    syncNow,
     resolveConflict,
-    migrateLegacyToCloud,
-    getStatus
+    onStateChange(fn) { _listeners.push(fn); },
+    queueMutation,
+    queueOperation(entityTypeOrObj, entityId, operation, payload, baseVersion) {
+      if (entityTypeOrObj && typeof entityTypeOrObj === 'object') {
+        return queueMutation(entityTypeOrObj);
+      }
+      return queueMutation({
+        entityType: entityTypeOrObj,
+        entityId,
+        operation,
+        payload,
+        baseVersion
+      });
+    },
+    getOutbox,
+    getPendingOperations: getOutbox,
+    getConflicts,
+    pushOutbox,
+    pullUpdates,
+    sync,
+    getSyncStatus,
+    getStatus: getSyncStatus,
+    getApprovedOfflineScope,
+    filterOfflineData
   };
 
   window.SyncEngine = SyncEngine;
-
+  if (typeof module !== 'undefined' && module.exports) module.exports = SyncEngine;
 })(typeof window !== 'undefined' ? window : global);

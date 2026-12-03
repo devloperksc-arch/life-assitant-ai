@@ -45,6 +45,7 @@ jobs:
           node scripts/test-cross-device-contract.js
           node scripts/test-phase4.js
           node scripts/test-pc-vault.js
+          node scripts/test-android-g1-sync.js
 
       - name: Build debug APK
         run: |

@@ -4002,7 +4002,7 @@ cd freellmapi && npm install && npm run dev
           </div>
         </div>
 
-        <!-- 3.5 ANDROID COMPANION & PC AUTHORITATIVE SYNC LINK (M1) -->
+        <!-- 3.5 ANDROID COMPANION & PC AUTHORITATIVE SYNC LINK (G1.3 / G1.4) -->
         <div class="p-4 rounded-xl bg-surface-container-lowest/80 border border-cyan-500/25 space-y-3">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div class="flex items-center gap-2.5">
@@ -4011,27 +4011,42 @@ cd freellmapi && npm install && npm run dev
               </span>
               <div>
                 <p class="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
-                  Android Companion &amp; PC Master Link
+                  PC Link &amp; Encrypted Sync Replica
                   <span class="text-[9px] px-1.5 py-0.5 rounded font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
                     ${(typeof window !== 'undefined' && window.SecureStorage) ? window.SecureStorage.getBackendMode() : 'browser_localstorage_fallback'}
                   </span>
                 </p>
-                <p class="text-[10px] text-outline font-mono">On Android, 127.0.0.1 points to the phone itself. Enter your PC LAN IP or Tailscale endpoint.</p>
+                <p class="text-[10px] text-outline font-mono">On Android, 127.0.0.1 points to the phone itself. Pair via QR URI or enter your PC LAN/Tailscale URL.</p>
               </div>
             </div>
             <div id="pc-link-status-badge" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-surface-container/70 border border-outline-variant/20 text-outline">
-              ${(typeof window !== 'undefined' && window.TadashiAndroidBridge && window.TadashiAndroidBridge.getPcEndpoint()) ? 'Endpoint Saved' : 'Standalone Offline Mode'}
+              ${(typeof window !== 'undefined' && window.SyncEngine && window.SyncEngine.getSessionToken()) ? 'Paired' : 'Not paired'}
             </div>
           </div>
-          <div class="flex flex-col sm:flex-row gap-2 text-xs font-mono">
-            <input type="text" id="android-pc-endpoint-input"
-              value="${Utils.escapeHtml((typeof window !== 'undefined' && window.TadashiAndroidBridge) ? window.TadashiAndroidBridge.getPcEndpoint() : '')}"
-              placeholder="http://192.168.1.25:3000 (PC LAN or Tailscale URL)"
-              class="flex-1 bg-surface-container/60 border border-outline-variant/30 rounded-lg px-3 py-2 text-white placeholder:text-outline/40 focus:border-primary-container focus:outline-none" />
-            <div class="flex items-center gap-2">
-              <button type="button" onclick="window.saveAndroidPcEndpointUI()" class="px-3.5 py-2 rounded-lg bg-primary-container text-black font-bold hover:bg-surface-tint transition-all">Save URL</button>
-              <button type="button" onclick="window.testAndroidPcLinkUI()" class="px-3.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-white font-semibold transition-all">Test PC Link</button>
+
+          <div class="space-y-2 text-xs font-mono">
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input type="text" id="android-qr-pair-input"
+                placeholder="Paste QR pairing URI (tadashi://pair?ep=...&cid=...&tok=...)"
+                class="flex-1 bg-surface-container/60 border border-outline-variant/30 rounded-lg px-3 py-2 text-white placeholder:text-outline/40 focus:border-primary-container focus:outline-none" />
+              <button type="button" onclick="window.pairAndroidWithQrUI()" class="px-3.5 py-2 rounded-lg bg-tertiary text-black font-bold hover:opacity-95 transition-all shrink-0">Pair Device</button>
             </div>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input type="text" id="android-pc-endpoint-input"
+                value="${Utils.escapeHtml((typeof window !== 'undefined' && window.TadashiAndroidBridge) ? window.TadashiAndroidBridge.getPcEndpoint() : '')}"
+                placeholder="https://<pc-tailscale-or-lan>:3443 (PC Sync Gateway)"
+                class="flex-1 bg-surface-container/60 border border-outline-variant/30 rounded-lg px-3 py-2 text-white placeholder:text-outline/40 focus:border-primary-container focus:outline-none" />
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="window.saveAndroidPcEndpointUI()" class="px-3 py-2 rounded-lg bg-surface-container border border-outline-variant/30 text-white font-semibold">Save URL</button>
+                <button type="button" onclick="window.syncAndroidNowUI()" class="px-3.5 py-2 rounded-lg bg-primary-container text-black font-bold hover:bg-surface-tint transition-all">Sync Now</button>
+                <button type="button" onclick="window.refreshAndroidSyncUI()" class="px-3 py-2 rounded-lg bg-surface-container border border-outline-variant/30 text-outline hover:text-white">Refresh</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="android-sync-details-box" class="p-3 rounded-lg bg-surface-container/40 border border-outline-variant/20 text-[11px] font-mono text-outline space-y-2">
+            <div>AI Availability: <strong class="text-white">${hasGemini ? 'Independent AI key/proxy configured (works while PC is off)' : 'No independent Gemini key configured (PC-off chat unavailable)'}</strong></div>
+            <div>Click <strong class="text-white">Refresh</strong> to view pending outbox count, last confirmed sync, conflicts, and recovery options.</div>
           </div>
         </div>
 
@@ -4086,6 +4101,97 @@ cd freellmapi && npm install && npm run dev
       </div>
     `;
   }
+
+  window.pairAndroidWithQrUI = async function () {
+    const inp = document.getElementById('android-qr-pair-input');
+    const raw = inp ? inp.value.trim() : '';
+    if (!raw || !window.SyncEngine) return;
+    const res = await window.SyncEngine.pairWithQrPayload(raw);
+    if (window.showToast) window.showToast(res.ok ? `Paired with PC (${res.serverFingerprint || 'ok'})!` : (res.error || 'Pairing failed'));
+    await window.refreshAndroidSyncUI();
+  };
+
+  window.syncAndroidNowUI = async function () {
+    if (!window.SyncEngine) return;
+    const res = await window.SyncEngine.syncNow();
+    if (window.showToast) {
+      window.showToast(res.ok ? `Synced: ${res.pushedCount} pushed, ${res.pulledCount} pulled` : (res.error || `Sync state: ${res.state}`));
+    }
+    await window.refreshAndroidSyncUI();
+  };
+
+  window.resolveAndroidConflictUI = async function (conflictId, choice) {
+    if (!window.SyncEngine) return;
+    const res = await window.SyncEngine.resolveConflict(conflictId, choice);
+    if (window.showToast) window.showToast(res.ok ? `Conflict resolved (${choice}).` : (res.error || 'Conflict resolve failed'));
+    await window.refreshAndroidSyncUI();
+  };
+
+  window.toggleAndroidAutoSyncUI = async function (key, checked) {
+    if (!window.TadashiLocalStore) return;
+    await window.TadashiLocalStore.setSyncState({ [key]: Boolean(checked) });
+    const st = await window.TadashiLocalStore.getSyncState();
+    await window.TadashiLocalStore.scheduleBackgroundSync({ enabled: st.autoSync !== false, wifiOnly: Boolean(st.wifiOnly) });
+  };
+
+  window.wipeAndroidReplicaUI = async function () {
+    if (!confirm('Clear local Android encrypted replica and cursor? Unsynced edits will be lost.')) return;
+    if (window.TadashiLocalStore) await window.TadashiLocalStore.wipeForRecovery(true);
+    if (window.SyncEngine) await window.SyncEngine.setSessionToken('');
+    if (window.showToast) window.showToast('Local replica cleared. Re-pair with PC when ready.');
+    await window.refreshAndroidSyncUI();
+  };
+
+  window.refreshAndroidSyncUI = async function () {
+    const box = document.getElementById('android-sync-details-box');
+    const badge = document.getElementById('pc-link-status-badge');
+    if (!window.TadashiLocalStore) return;
+    const st = await window.TadashiLocalStore.getSyncState();
+    const confRes = await window.TadashiLocalStore.listConflicts();
+    const conflicts = confRes.conflicts || [];
+    const labels = {
+      unpaired: 'Not paired',
+      pc_offline: 'PC offline',
+      connecting: 'Connecting',
+      syncing: 'Syncing',
+      up_to_date: 'Up to date',
+      conflict: 'Conflict',
+      auth_expired: 'Auth expired',
+      retrying: 'Retrying',
+      recovery_required: 'Recovery needed'
+    };
+    const stateLabel = labels[st.state] || st.state || 'Not paired';
+    if (badge) badge.textContent = stateLabel;
+    const mobLbl = document.getElementById('mobile-sync-status-label');
+    if (mobLbl) mobLbl.textContent = stateLabel;
+
+    if (!box) return;
+    const conflictsHtml = conflicts.map(c => `
+      <div class="p-2 rounded bg-rose-950/30 border border-rose-500/40 space-y-1">
+        <p class="text-rose-300 font-bold">Conflict: ${Utils.escapeHtml(c.domain)}/${Utils.escapeHtml(c.entityId)} (PC v${c.serverVersion} vs Phone v${c.clientBaseVersion})</p>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" onclick="window.resolveAndroidConflictUI('${Utils.escapeHtml(c.conflictId)}','keep_pc')" class="px-2 py-1 rounded bg-surface-container text-white text-[10px]">Keep PC</button>
+          <button type="button" onclick="window.resolveAndroidConflictUI('${Utils.escapeHtml(c.conflictId)}','keep_phone')" class="px-2 py-1 rounded bg-primary-container text-black font-bold text-[10px]">Keep Phone</button>
+          <button type="button" onclick="window.resolveAndroidConflictUI('${Utils.escapeHtml(c.conflictId)}','merge')" class="px-2 py-1 rounded bg-tertiary text-black font-bold text-[10px]">Merge</button>
+        </div>
+      </div>
+    `).join('');
+
+    box.innerHTML = `
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div>State: <strong class="text-white">${Utils.escapeHtml(stateLabel)}</strong></div>
+        <div>Pending Outbox: <strong class="text-cyan-300">${st.pendingOutboxCount || 0}</strong></div>
+        <div>Cursor Seq: <strong class="text-white">${st.lastAppliedCursor || 0}</strong></div>
+        <div>Last Sync: <strong class="text-white">${st.lastSyncAt ? Utils.escapeHtml(st.lastSyncAt.slice(0, 19).replace('T', ' ')) : 'Never'}</strong></div>
+      </div>
+      <div class="flex flex-wrap items-center gap-4 pt-1">
+        <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" ${st.autoSync !== false ? 'checked' : ''} onchange="window.toggleAndroidAutoSyncUI('autoSync', this.checked)" /><span>Auto-Sync</span></label>
+        <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" ${st.wifiOnly ? 'checked' : ''} onchange="window.toggleAndroidAutoSyncUI('wifiOnly', this.checked)" /><span>Wi-Fi Only</span></label>
+        ${st.state === 'recovery_required' ? `<button type="button" onclick="window.wipeAndroidReplicaUI()" class="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">Reset &amp; Re-Sync From PC</button>` : ''}
+      </div>
+      ${conflictsHtml}
+    `;
+  };
 
   window.saveAndroidPcEndpointUI = async function () {
     const input = document.getElementById('android-pc-endpoint-input');
