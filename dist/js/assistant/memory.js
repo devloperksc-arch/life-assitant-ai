@@ -30,8 +30,12 @@
   function saveMemories(list) {
     try {
       localStorage.setItem(MEMORY_STORAGE_KEY, JSON.stringify(list));
+      localStorage.setItem('tadashi_db_updated_at', String(Date.now()));
     } catch(e) {
       console.warn('Could not save user memories:', e);
+    }
+    if (typeof window !== 'undefined' && window.PCVault && typeof window.PCVault.scheduleSync === 'function') {
+      window.PCVault.scheduleSync();
     }
   }
 

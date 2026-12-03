@@ -6,9 +6,21 @@
   "scripts": {
     "build:css": "tailwindcss -i src/input.css -o css/tailwind.css --minify",
     "build": "node scripts/build-vercel.js",
+    "audit": "node scripts/audit-check.js",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:apk": "node scripts/build-android-apk.js",
+    "test:android": "node scripts/test-android-m1.js",
     "test": "node scripts/verify-page-loading.js"
   },
   "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
     "tailwindcss": "^3.4.17"
+  },
+  "dependencies": {
+    "@capacitor/app": "^6.0.2",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/haptics": "^6.0.2",
+    "@capacitor/status-bar": "^6.0.2"
   }
 }

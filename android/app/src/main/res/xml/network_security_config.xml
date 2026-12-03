@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- M1: Allow local LAN / Tailscale HTTP pairing endpoints (192.168.x.x, 100.x.x.x) while preserving system CA trust.
+         M6/M8 hardening will restrict cleartext to explicit user-paired local endpoints or TLS. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

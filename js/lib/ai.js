@@ -96,11 +96,44 @@ const AI = {
     return 'custom';
   },
 
+  _readSecure(key) {
+    try {
+      if (typeof window !== 'undefined' && window.SecureStorage && typeof window.SecureStorage.getItem === 'function') {
+        const v = window.SecureStorage.getItem(key);
+        if (v) return v;
+      }
+      return localStorage.getItem(key) || '';
+    } catch (e) {
+      return '';
+    }
+  },
+
+  _writeSecure(key, val) {
+    try {
+      if (typeof window !== 'undefined' && window.SecureStorage && typeof window.SecureStorage.setItem === 'function') {
+        window.SecureStorage.setItem(key, val);
+        return;
+      }
+      if (val) localStorage.setItem(key, val);
+      else localStorage.removeItem(key);
+    } catch (e) { }
+  },
+
+  _removeSecure(key) {
+    try {
+      if (typeof window !== 'undefined' && window.SecureStorage && typeof window.SecureStorage.removeItem === 'function') {
+        window.SecureStorage.removeItem(key);
+        return;
+      }
+      localStorage.removeItem(key);
+    } catch (e) { }
+  },
+
   getActiveProvider() {
     let p = localStorage.getItem(this.ACTIVE_PROVIDER_STORAGE);
     if (!p || !this.PROVIDERS[p]) {
       for (const [id, prov] of Object.entries(this.PROVIDERS)) {
-        if (localStorage.getItem(prov.keyStorage)) { p = id; break; }
+        if (this._readSecure(prov.keyStorage)) { p = id; break; }
       }
       p = p || 'gemini';
     }
@@ -123,12 +156,12 @@ const AI = {
   },
 
   getConfiguredProviders() {
-    return Object.keys(this.PROVIDERS).filter(id => !!localStorage.getItem(this.PROVIDERS[id].keyStorage));
+    return Object.keys(this.PROVIDERS).filter(id => !!this._readSecure(this.PROVIDERS[id].keyStorage));
   },
 
   getKey(providerId) {
     const p = providerId ? this.PROVIDERS[providerId] : this.PROVIDERS[this.getActiveProvider()];
-    return p ? (localStorage.getItem(p.keyStorage) || '').trim() : '';
+    return p ? (this._readSecure(p.keyStorage) || '').trim() : '';
   },
 
   setKey(key, providerId) {
@@ -139,10 +172,10 @@ const AI = {
     const p = this.PROVIDERS[providerId] || this.PROVIDERS.gemini;
     if (p) {
       if (key) {
-        localStorage.setItem(p.keyStorage, key);
+        this._writeSecure(p.keyStorage, key);
         this.setActiveProvider(p.id);
       } else {
-        localStorage.removeItem(p.keyStorage);
+        this._removeSecure(p.keyStorage);
       }
       this._notifyProviderChange();
     }
@@ -151,7 +184,7 @@ const AI = {
   clearKey(providerId) {
     const p = providerId ? this.PROVIDERS[providerId] : this.PROVIDERS[this.getActiveProvider()];
     if (p) {
-      localStorage.removeItem(p.keyStorage);
+      this._removeSecure(p.keyStorage);
       this._notifyProviderChange();
     }
   },
@@ -1426,6 +1459,9 @@ PERSONALITY & RULES:
   },
 
   async syncEnvironmentConfig() {
+    if (typeof window !== 'undefined' && window.TadashiAndroidBridge && window.TadashiAndroidBridge.isAndroidApp()) {
+      return;
+    }
     if (this.getKey('gemini')) return;
     if (typeof fetch === 'undefined') return;
     try {

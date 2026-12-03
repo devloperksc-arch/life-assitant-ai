@@ -1,0 +1,22 @@
+{
+  "appId": "com.tadashi.lifeos",
+  "appName": "TADASHI LifeOS",
+  "webDir": "dist",
+  "backgroundColor": "#06080e",
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": []
+  },
+  "android": {
+    "backgroundColor": "#06080e",
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#06080e"
+    }
+  }
+}

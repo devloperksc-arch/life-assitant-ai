@@ -46,13 +46,40 @@
     });
   }
 
+  function _secureGet(key) {
+    try {
+      if (typeof window !== 'undefined' && window.SecureStorage && typeof window.SecureStorage.getItem === 'function') {
+        const val = window.SecureStorage.getItem(key);
+        if (val) return val;
+      }
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem(key) || '';
+      }
+    } catch (e) { }
+    return '';
+  }
+
+  function _secureSet(key, val) {
+    try {
+      if (typeof window !== 'undefined' && window.SecureStorage && typeof window.SecureStorage.setItem === 'function') {
+        window.SecureStorage.setItem(key, val);
+        return;
+      }
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, val);
+      }
+    } catch (e) { }
+  }
+
   // Stable Device Identification
   function getDeviceId() {
     try {
-      let id = localStorage.getItem(DEVICE_STORAGE_KEY);
+      let id = _secureGet(DEVICE_STORAGE_KEY);
       if (!id) {
-        id = `dev_${window.innerWidth < 1024 ? 'android' : 'laptop'}_${generateUUID().slice(0, 8)}`;
-        localStorage.setItem(DEVICE_STORAGE_KEY, id);
+        const isAndroid = (typeof window !== 'undefined' && window.TadashiAndroidBridge && window.TadashiAndroidBridge.isAndroidApp())
+          || (typeof window !== 'undefined' && window.innerWidth < 1024);
+        id = `dev_${isAndroid ? 'android' : 'laptop'}_${generateUUID().slice(0, 8)}`;
+        _secureSet(DEVICE_STORAGE_KEY, id);
       }
       return id;
     } catch(e) {
@@ -62,19 +89,25 @@
 
   // Session Token Storage
   function getSessionToken() {
-    try { return localStorage.getItem(TOKEN_STORAGE_KEY) || ''; } catch(e) { return ''; }
+    return _secureGet(TOKEN_STORAGE_KEY);
   }
 
   function setSessionToken(token) {
-    try { localStorage.setItem(TOKEN_STORAGE_KEY, (token || '').trim()); } catch(e) {}
+    _secureSet(TOKEN_STORAGE_KEY, (token || '').trim());
   }
 
   function getServerUrl() {
-    try { return localStorage.getItem(SERVER_URL_STORAGE_KEY) || DEFAULT_SERVER_URL; } catch(e) { return DEFAULT_SERVER_URL; }
+    const stored = _secureGet(SERVER_URL_STORAGE_KEY);
+    if (stored) return stored;
+    if (typeof window !== 'undefined' && window.TadashiAndroidBridge && typeof window.TadashiAndroidBridge.getPcEndpoint === 'function') {
+      const pcUrl = window.TadashiAndroidBridge.getPcEndpoint();
+      if (pcUrl) return pcUrl;
+    }
+    return DEFAULT_SERVER_URL;
   }
 
   function setServerUrl(url) {
-    try { localStorage.setItem(SERVER_URL_STORAGE_KEY, (url || '').trim()); } catch(e) {}
+    _secureSet(SERVER_URL_STORAGE_KEY, (url || '').trim());
   }
 
   // Open / Initialize IndexedDB

@@ -1303,6 +1303,89 @@
     }
   });
 
+  registerTool({
+    name: 'manage_connectors',
+    description: 'List, sync, read items from, or import data from connected external apps (Gmail, Calendar, GitHub, Notion, RSS/ICS, REST/Webhook).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', enum: ['list', 'sync', 'read_feed', 'import_to_domain'], description: 'Operation to perform' },
+        connector_id: { type: 'STRING', description: 'Specific connector ID (optional for list or sync all)' },
+        target_domain: { type: 'STRING', enum: ['tasks', 'calendar', 'knowledge'], description: 'Target LifeOS domain when importing items' }
+      },
+      required: ['action']
+    },
+    risk: (args) => (args && args.action === 'import_to_domain' ? RISK.REVERSIBLE_WRITE : RISK.READ),
+    execute: async (args) => {
+      if (!window.ConnectorEngine) throw new Error('ConnectorEngine not loaded');
+      const { action, connector_id, target_domain } = args;
+      if (action === 'list') {
+        const list = window.ConnectorEngine.listConnectors().map(c => ({
+          id: c.id,
+          name: c.name,
+          appType: c.appType,
+          mode: c.mode,
+          syncTarget: c.syncTarget,
+          lastSyncAt: c.lastSyncAt,
+          lastStatus: c.lastStatus,
+          cachedCount: (c.cachedItems || []).length
+        }));
+        return { connectors: list };
+      }
+      if (action === 'sync') {
+        if (connector_id) {
+          return await window.ConnectorEngine.syncConnector(connector_id);
+        }
+        return { results: await window.ConnectorEngine.syncAll() };
+      }
+      if (action === 'read_feed') {
+        if (connector_id) {
+          const c = window.ConnectorEngine.getConnector(connector_id);
+          if (!c) throw new Error(`Connector "${connector_id}" not found`);
+          return { connector: c.name, items: c.cachedItems || [], lastSyncAt: c.lastSyncAt };
+        }
+        return {
+          feeds: window.ConnectorEngine.listConnectors().map(c => ({
+            id: c.id,
+            name: c.name,
+            appType: c.appType,
+            items: (c.cachedItems || []).slice(0, 10)
+          }))
+        };
+      }
+      if (action === 'import_to_domain') {
+        if (!connector_id) throw new Error('connector_id is required to import items');
+        return window.ConnectorEngine.importItemsToDomain(connector_id, target_domain);
+      }
+      throw new Error(`Unsupported connector action: ${action}`);
+    }
+  });
+
+  registerTool({
+    name: 'send_connector_action',
+    description: 'Send an outbound message, email draft, or webhook notification through an enabled external connector (always requires user confirmation).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        connector_id: { type: 'STRING', description: 'Target connector ID' },
+        title: { type: 'STRING', description: 'Subject or headline' },
+        body: { type: 'STRING', description: 'Message or draft body' },
+        recipient: { type: 'STRING', description: 'Optional recipient email/handle' }
+      },
+      required: ['connector_id', 'title', 'body']
+    },
+    risk: RISK.EXTERNAL_EFFECT,
+    requiresApproval: true,
+    execute: async (args) => {
+      if (!window.ConnectorEngine) throw new Error('ConnectorEngine not loaded');
+      return await window.ConnectorEngine.sendAction(args.connector_id, {
+        title: args.title,
+        body: args.body,
+        recipient: args.recipient
+      });
+    }
+  });
+
   // 18. Reset All Data (Destructive Action - Always Requires Confirmation)
   registerTool({
     name: 'reset_all_data',

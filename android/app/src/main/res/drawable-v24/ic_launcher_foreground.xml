@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer neural ring -->
+    <path
+        android:pathData="M54,18 A36,36 0 1,0 54,90 A36,36 0 1,0 54,18 Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#1E293B"
+        android:fillColor="#00000000" />
+    <!-- Neural hexagon -->
+    <path
+        android:pathData="M54,28 L76.5,41 L76.5,67 L54,80 L31.5,67 L31.5,41 Z"
+        android:strokeWidth="3.2"
+        android:strokeColor="#00D4FF"
+        android:fillColor="#0B1324" />
+    <!-- Arc core outer -->
+    <path
+        android:pathData="M54,42 A12,12 0 1,0 54,66 A12,12 0 1,0 54,42 Z"
+        android:fillColor="#00D4FF" />
+    <!-- Arc core inner -->
+    <path
+        android:pathData="M54,48 A6,6 0 1,0 54,60 A6,6 0 1,0 54,48 Z"
+        android:fillColor="#FFFFFF" />
+</vector>

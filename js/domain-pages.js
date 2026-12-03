@@ -274,11 +274,15 @@
       </div>
     `;
 
-    // Always render into BOTH containers so content is immediately ready regardless of viewport/scaling!
-    if (container) {
+    // Render into the active viewport container so element IDs are never duplicated across hidden desktop & mobile DOMs
+    const isMobileViewport = (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 1024);
+    if (isMobileViewport && mobileContainer) {
+      if (container) container.innerHTML = '';
+      mobileContainer.innerHTML = renderedHtml;
+    } else if (container) {
+      if (mobileContainer) mobileContainer.innerHTML = '';
       container.innerHTML = renderedHtml;
-    }
-    if (mobileContainer) {
+    } else if (mobileContainer) {
       mobileContainer.innerHTML = renderedHtml;
     }
 
@@ -3998,6 +4002,39 @@ cd freellmapi && npm install && npm run dev
           </div>
         </div>
 
+        <!-- 3.5 ANDROID COMPANION & PC AUTHORITATIVE SYNC LINK (M1) -->
+        <div class="p-4 rounded-xl bg-surface-container-lowest/80 border border-cyan-500/25 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <span class="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                <span class="material-symbols-outlined text-[18px]">smartphone</span>
+              </span>
+              <div>
+                <p class="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
+                  Android Companion &amp; PC Master Link
+                  <span class="text-[9px] px-1.5 py-0.5 rounded font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    ${(typeof window !== 'undefined' && window.SecureStorage) ? window.SecureStorage.getBackendMode() : 'browser_localstorage_fallback'}
+                  </span>
+                </p>
+                <p class="text-[10px] text-outline font-mono">On Android, 127.0.0.1 points to the phone itself. Enter your PC LAN IP or Tailscale endpoint.</p>
+              </div>
+            </div>
+            <div id="pc-link-status-badge" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-surface-container/70 border border-outline-variant/20 text-outline">
+              ${(typeof window !== 'undefined' && window.TadashiAndroidBridge && window.TadashiAndroidBridge.getPcEndpoint()) ? 'Endpoint Saved' : 'Standalone Offline Mode'}
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-2 text-xs font-mono">
+            <input type="text" id="android-pc-endpoint-input"
+              value="${Utils.escapeHtml((typeof window !== 'undefined' && window.TadashiAndroidBridge) ? window.TadashiAndroidBridge.getPcEndpoint() : '')}"
+              placeholder="http://192.168.1.25:3000 (PC LAN or Tailscale URL)"
+              class="flex-1 bg-surface-container/60 border border-outline-variant/30 rounded-lg px-3 py-2 text-white placeholder:text-outline/40 focus:border-primary-container focus:outline-none" />
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="window.saveAndroidPcEndpointUI()" class="px-3.5 py-2 rounded-lg bg-primary-container text-black font-bold hover:bg-surface-tint transition-all">Save URL</button>
+              <button type="button" onclick="window.testAndroidPcLinkUI()" class="px-3.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-white font-semibold transition-all">Test PC Link</button>
+            </div>
+          </div>
+        </div>
+
         <!-- 4. DATABASE & BACKUPS -->
         <div class="p-4 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 space-y-3">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -4049,6 +4086,49 @@ cd freellmapi && npm install && npm run dev
       </div>
     `;
   }
+
+  window.saveAndroidPcEndpointUI = async function () {
+    const input = document.getElementById('android-pc-endpoint-input');
+    const badge = document.getElementById('pc-link-status-badge');
+    const val = input ? input.value.trim() : '';
+    if (!window.TadashiAndroidBridge) return;
+    const res = await window.TadashiAndroidBridge.setPcEndpoint(val);
+    if (!res.ok) {
+      if (badge) {
+        badge.className = 'text-[11px] font-mono px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300';
+        badge.textContent = 'Invalid URL';
+      }
+      if (window.showToast) window.showToast(res.error);
+      return;
+    }
+    if (badge) {
+      badge.className = 'text-[11px] font-mono px-2.5 py-1 rounded-full bg-primary-container/15 border border-primary-container/30 text-primary-container';
+      badge.textContent = res.url ? 'Endpoint Saved' : 'Standalone Offline Mode';
+    }
+    if (window.showToast) window.showToast(res.url ? 'PC Sync URL saved!' : 'Switched to standalone mode');
+  };
+
+  window.testAndroidPcLinkUI = async function () {
+    const input = document.getElementById('android-pc-endpoint-input');
+    const badge = document.getElementById('pc-link-status-badge');
+    const val = input ? input.value.trim() : '';
+    if (!window.TadashiAndroidBridge) return;
+    if (badge) {
+      badge.className = 'text-[11px] font-mono px-2.5 py-1 rounded-full bg-surface-container border border-outline-variant/30 text-amber-300';
+      badge.textContent = 'Checking PC...';
+    }
+    const res = await window.TadashiAndroidBridge.testPcConnection(val);
+    if (badge) {
+      if (res.ok) {
+        badge.className = 'text-[11px] font-mono px-2.5 py-1 rounded-full bg-tertiary/15 border border-tertiary/40 text-tertiary';
+        badge.textContent = 'PC Online';
+      } else {
+        badge.className = 'text-[11px] font-mono px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300';
+        badge.textContent = res.state === 'invalid_loopback' ? 'Loopback Blocked' : 'PC Offline';
+      }
+    }
+    if (window.showToast) window.showToast(res.ok ? 'Connected to PC Tadashi!' : (res.error || 'PC unreachable'));
+  };
 
   // Gateway UI Handlers on window
   window.selectGatewayPreset = function (presetId) {

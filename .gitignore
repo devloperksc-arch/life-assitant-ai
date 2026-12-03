@@ -25,3 +25,13 @@ node_modules/
 data/
 
 screenshots/
+
+# Android Gradle local/build outputs & signing keystores (never commit secrets/keystores)
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+dist-android/
+*.jks
+*.keystore
+android/keystore.properties
