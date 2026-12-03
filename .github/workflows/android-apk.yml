@@ -46,6 +46,7 @@ jobs:
           node scripts/test-phase4.js
           node scripts/test-pc-vault.js
           node scripts/test-android-g1-sync.js
+          node scripts/test-connect-domain.js
 
       - name: Build debug APK
         run: |

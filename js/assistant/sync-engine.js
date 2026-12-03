@@ -109,10 +109,8 @@
   function getServerUrl() {
     const stored = _secureGet(SERVER_URL_STORAGE_KEY);
     if (stored) return stored;
-    if (typeof window !== 'undefined' && window.TadashiAndroidBridge && typeof window.TadashiAndroidBridge.getPcEndpoint === 'function') {
-      const pcUrl = window.TadashiAndroidBridge.getPcEndpoint();
-      if (pcUrl) return pcUrl;
-    }
+    const pcEp = _secureGet('tadashi_pc_endpoint');
+    if (pcEp) return pcEp;
     return DEFAULT_SERVER_URL;
   }
 
@@ -379,26 +377,156 @@
     }
   }
 
-  async function resolveConflict(conflictId, choice, mergedContent = null) {
+  async function _getConnectContext(customFetch) {
+    const fetchFn = customFetch || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) throw new Error('Fetch API unavailable');
     const store = window.TadashiLocalStore;
-    const st = await store.getSyncState();
+    const st = store ? await store.getSyncState() : {};
     const token = getSessionToken();
-    const endpoint = (st.pcEndpoint || getServerUrl() || '').trim().replace(/\/+$/, '');
-    if (!token || !endpoint) return { ok: false, error: 'Not paired with PC' };
-
-    const res = await fetch(`${endpoint}/v1/sync/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
-      method: 'POST',
+    const endpoint = String(st.pcEndpoint || getServerUrl() || '').trim().replace(/\/+$/, '');
+    if (!token || !endpoint) {
+      return { ok: false, error: 'Phone not paired with PC Connect gateway.' };
+    }
+    return {
+      ok: true,
+      fetchFn,
+      store,
+      state: st,
+      endpoint,
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`,
         'X-Tadashi-Contract': '1'
-      },
+      }
+    };
+  }
+
+  async function sendVoiceTranscript({ text, isFinal = true, confidence = null, lang = 'en-IN', mode = 'display_only', streamId = '' } = {}, customFetch) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText) return { ok: false, error: 'Transcript text cannot be empty.' };
+    const ctx = await _getConnectContext(customFetch);
+    if (!ctx.ok) return ctx;
+
+    const res = await ctx.fetchFn(`${ctx.endpoint}/v1/connect/voice`, {
+      method: 'POST',
+      headers: ctx.headers,
+      body: JSON.stringify({
+        streamId: streamId || `str_${getDeviceId()}`,
+        text: cleanText,
+        isFinal: Boolean(isFinal),
+        confidence,
+        lang,
+        mode,
+        timestamp: new Date().toISOString()
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) {
+      if (ctx.store) await ctx.store.setSyncState({ state: 'auth_expired' });
+      _emitState('auth_expired', data.error);
+      return { ok: false, state: 'auth_expired', error: data.error || `HTTP ${res.status}` };
+    }
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+    return data;
+  }
+
+  async function pingConnectGateway(telemetry = {}, customFetch) {
+    const ctx = await _getConnectContext(customFetch);
+    if (!ctx.ok) return ctx;
+
+    const res = await ctx.fetchFn(`${ctx.endpoint}/v1/connect/ping`, {
+      method: 'POST',
+      headers: ctx.headers,
+      body: JSON.stringify({
+        pendingOutboxCount: telemetry.pendingOutboxCount !== undefined ? telemetry.pendingOutboxCount : (ctx.state.pendingOutboxCount || 0),
+        replicaCount: telemetry.replicaCount !== undefined ? telemetry.replicaCount : 0,
+        domainCounts: telemetry.domainCounts || {},
+        micActive: Boolean(telemetry.micActive),
+        network: telemetry.network || 'lan'
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) {
+      if (ctx.store) await ctx.store.setSyncState({ state: 'auth_expired' });
+      _emitState('auth_expired', data.error);
+      return { ok: false, state: 'auth_expired', error: data.error || `HTTP ${res.status}` };
+    }
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+
+    const cmds = Array.isArray(data.commands) ? data.commands : [];
+    const wantsPull = cmds.some(c => c && c.type === 'pull_all_from_phone');
+    if (wantsPull && !telemetry._skipCommandExec) {
+      await sendPhoneSnapshotToPc(customFetch);
+    }
+    return data;
+  }
+
+  async function sendPhoneSnapshotToPc(customFetch) {
+    const ctx = await _getConnectContext(customFetch);
+    if (!ctx.ok) return ctx;
+
+    const dbState = (typeof window !== 'undefined' && window.DB && typeof window.DB.getAll === 'function')
+      ? window.DB.getAll()
+      : null;
+
+    let stagedCount = 0;
+    const domainCounts = {};
+    if (dbState && typeof dbState === 'object') {
+      const arrayDomains = ['tasks', 'goals', 'calendarEvents', 'shopping', 'relationships', 'knowledge', 'memories'];
+      for (const dom of arrayDomains) {
+        const list = Array.isArray(dbState[dom]) ? dbState[dom] : [];
+        domainCounts[dom] = list.length;
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          const entityId = String(item.id || `${dom}_${stagedCount + 1}`);
+          await recordLocalMutation({
+            entityId,
+            domain: dom,
+            operation: 'upsert',
+            content: item,
+            baseVersion: typeof item.version === 'number' ? item.version : null
+          });
+          stagedCount += 1;
+        }
+      }
+    }
+
+    const syncRes = await syncNow();
+    const listRes = ctx.store ? await ctx.store.listRecords({ limit: 500 }) : { records: [] };
+    const replicaCount = (listRes.records || []).length;
+    await pingConnectGateway({
+      pendingOutboxCount: 0,
+      replicaCount,
+      domainCounts,
+      _skipCommandExec: true
+    }, customFetch).catch(() => {});
+
+    return {
+      ok: Boolean(syncRes && syncRes.ok),
+      stagedCount,
+      replicaCount,
+      domainCounts,
+      sync: syncRes
+    };
+  }
+
+  async function resolveConflict(conflictId, choice, mergedContent = null) {
+    const ctx = await _getConnectContext();
+    if (!ctx.ok) return { ok: false, error: 'Not paired with PC' };
+
+    const res = await ctx.fetchFn(`${ctx.endpoint}/v1/sync/conflicts/${encodeURIComponent(conflictId)}/resolve`, {
+      method: 'POST',
+      headers: ctx.headers,
       body: JSON.stringify({ choice, mergedContent })
     });
     const data = await res.json();
     if (!res.ok || !data.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
 
-    await store.markConflictResolved(conflictId);
+    await ctx.store.markConflictResolved(conflictId);
     return syncNow();
   }
 
@@ -606,6 +734,9 @@
     pairWithQrPayload,
     recordLocalMutation,
     syncNow,
+    sendVoiceTranscript,
+    pingConnectGateway,
+    sendPhoneSnapshotToPc,
     resolveConflict,
     onStateChange(fn) { _listeners.push(fn); },
     queueMutation,

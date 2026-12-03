@@ -44,7 +44,8 @@
     { id: 'digital-life', num: '20', name: 'Digital Life', cat: 'systems', icon: 'laptop', emoji: '💻', tag: 'App Connectors', color: '#a8e8ff' },
     { id: 'analytics', num: '21', name: 'System Analytics', cat: 'systems', icon: 'query_stats', emoji: '📊', tag: 'Live Telemetry', color: '#00d4ff' },
     { id: 'settings', num: '22', name: 'Settings & Voice', cat: 'systems', icon: 'settings', emoji: '⚙️', tag: 'Gemini Active', color: '#00d4ff' },
-    { id: 'updates', num: '23', name: 'Update Center', cat: 'systems', icon: 'system_update', emoji: '🔄', tag: 'Live Patching', color: '#00d4ff' }
+    { id: 'updates', num: '23', name: 'Update Center', cat: 'systems', icon: 'system_update', emoji: '🔄', tag: 'Live Patching', color: '#00d4ff' },
+    { id: 'connect', num: '24', name: 'Connect · Phone ↔ PC', cat: 'systems', icon: 'phonelink', emoji: '🔗', tag: 'Live Mic & Data Bridge', color: '#00d4ff' }
   ];
   if (!window.DOMAINS || !window.DOMAINS.length) {
     window.DOMAINS = DOMAINS_REGISTRY;
@@ -59,7 +60,10 @@
     'update-center': 'updates',
     'update': 'updates',
     'patch': 'updates',
-    'ota': 'updates'
+    'ota': 'updates',
+    'phone-connect': 'connect',
+    'pc-connect': 'connect',
+    'bridge': 'connect'
   };
 
   function normalizeDomainId(id) {
@@ -306,6 +310,12 @@
         } catch (e) { }
       }
     }
+
+    if (domainId === 'connect' && typeof window.initConnectDomainUI === 'function') {
+      setTimeout(() => window.initConnectDomainUI(), 0);
+    } else if (typeof window.stopConnectDomainLoops === 'function') {
+      window.stopConnectDomainLoops();
+    }
   }
 
   // Handle screen resize across 1024px break
@@ -367,7 +377,8 @@
       'routines': 'Morning wake protocols, evening neuro-reset, habit streaks, and behavioral consistency design.',
       'digital-life': 'Active subscription audits, cloud storage hygiene, digital clutter reduction, and tool management.',
       'analytics': 'Holistic Life Quality Index (84/100), domain health balance radar, and predictive trend metrics.',
-      'settings': 'Google Gemini API configuration, voice parameters, autonomy thresholds, and database management.'
+      'settings': 'Google Gemini API configuration, voice parameters, autonomy thresholds, and database management.',
+      'connect': 'Live Phone ↔ Laptop link: speak into phone microphone to stream live transcripts onto laptop and transfer data across devices.'
     };
     return descs[id] || 'Dedicated domain management for your autonomous LifeOS.';
   }
@@ -394,6 +405,7 @@
       'wellbeing': 'Mood Check-in',
       'analytics': 'Telemetry Metric',
       'settings': 'API Config',
+      'connect': 'Pairing URI',
       'home': 'Priority Item',
       'tadashi': 'Memory Fact'
     };
@@ -987,6 +999,8 @@
         return renderSettingsDomain(dbState);
       case 'updates':
         return renderUpdatesDomain(dbState);
+      case 'connect':
+        return renderConnectDomain(dbState);
       default:
         return renderGenericDomain(id, domain, dbState);
     }
@@ -4000,6 +4014,7 @@ cd freellmapi && npm install && npm run dev
               <span>Open AI Key Window</span>
             </button>
           </div>
+          ${renderInlineApiKeyBar('settings')}
         </div>
 
         <!-- 3.5 ANDROID COMPANION & PC AUTHORITATIVE SYNC LINK (G1.3 / G1.4) -->
@@ -4349,6 +4364,470 @@ cd freellmapi && npm install && npm run dev
     if (typeof window.showToast === 'function') window.showToast('LifeOS data exported successfully! 💾');
   };
 
+
+  // ============================================================
+  // SHARED INLINE API KEY BAR + DOMAIN 24: CONNECT (PHONE <-> PC)
+  // ============================================================
+  function renderInlineApiKeyBar(prefix) {
+    const activeProv = (window.AI && typeof window.AI.getActiveProvider === 'function') ? window.AI.getActiveProvider() : 'gemini';
+    const hasKey = (window.AI && typeof window.AI.hasKey === 'function') ? window.AI.hasKey() : false;
+    const masked = (window.AI && window.AI.getKey && window.AI.getKey(activeProv))
+      ? `${window.AI.getKey(activeProv).slice(0, 6)}...${window.AI.getKey(activeProv).slice(-4)}`
+      : '';
+    return `
+      <div class="pt-3 border-t border-outline-variant/15 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+          <span class="text-outline">Direct Key Entry (${Utils.escapeHtml(activeProv)}):
+            <strong class="${hasKey ? 'text-tertiary' : 'text-amber-300'}">${hasKey ? (masked || 'Configured') : 'No API key saved'}</strong>
+          </span>
+          <span class="text-[10px] text-outline">Supports Gemini (AIza.../AQ.), OpenAI (sk-...), Claude (sk-ant-...), OpenRouter</span>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input type="text" id="${prefix}-inline-api-key"
+            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+            placeholder="Paste API key directly here and tap Save Key..."
+            class="flex-1 bg-surface-container/70 border border-outline-variant/30 focus:border-primary-container rounded-lg px-3 py-2 text-xs font-mono text-white placeholder:text-outline/50 outline-none" />
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="window.testInlineApiKeyUI('${prefix}')" class="px-3 py-2 rounded-lg bg-surface-container border border-outline-variant/30 text-white font-mono text-xs font-semibold">Verify</button>
+            <button type="button" onclick="window.saveInlineApiKeyUI('${prefix}')" class="px-3.5 py-2 rounded-lg bg-primary-container text-black font-mono text-xs font-bold hover:bg-surface-tint transition-all">Save Key</button>
+          </div>
+        </div>
+        <div id="${prefix}-inline-key-msg" class="text-[11px] font-mono hidden"></div>
+      </div>
+    `;
+  }
+
+  window.saveInlineApiKeyUI = async function (prefix) {
+    const inp = document.getElementById(`${prefix}-inline-api-key`);
+    const msg = document.getElementById(`${prefix}-inline-key-msg`);
+    const key = (inp ? inp.value : '').trim();
+    if (!key) {
+      if (msg) {
+        msg.className = 'text-[11px] font-mono text-amber-300';
+        msg.textContent = 'Paste an API key first.';
+      }
+      return;
+    }
+    if (!window.AI) return;
+    const detected = window.AI.detectProvider(key);
+    const provider = (detected && window.AI.PROVIDERS[detected]) ? detected : window.AI.getActiveProvider();
+    if (typeof window.AI.setKeyAsync === 'function') {
+      await window.AI.setKeyAsync(key, provider);
+    } else {
+      window.AI.setKey(key, provider);
+    }
+    window.AI.setActiveProvider(provider);
+    if (inp) inp.value = '';
+    const provName = (window.AI.PROVIDERS[provider] && window.AI.PROVIDERS[provider].name) || provider;
+    if (msg) {
+      msg.className = 'text-[11px] font-mono text-tertiary';
+      msg.textContent = `✓ Saved & activated ${provName} key!`;
+    }
+    if (window.showToast) window.showToast(`✓ ${provName} API key saved!`);
+    if (typeof window.updateProviderTabsHUD === 'function') window.updateProviderTabsHUD();
+  };
+
+  window.testInlineApiKeyUI = async function (prefix) {
+    const inp = document.getElementById(`${prefix}-inline-api-key`);
+    const msg = document.getElementById(`${prefix}-inline-key-msg`);
+    const typed = (inp ? inp.value : '').trim();
+    const key = typed || (window.AI ? window.AI.getKey() : '');
+    if (!key || !window.AI) {
+      if (msg) {
+        msg.className = 'text-[11px] font-mono text-amber-300';
+        msg.textContent = 'Paste a key to verify.';
+      }
+      return;
+    }
+    const detected = window.AI.detectProvider(key);
+    const provider = (detected && window.AI.PROVIDERS[detected]) ? detected : window.AI.getActiveProvider();
+    if (msg) {
+      msg.className = 'text-[11px] font-mono text-outline';
+      msg.textContent = `Testing ${provider} key against live API...`;
+    }
+    try {
+      const res = await window.AI.testKey(key, provider);
+      if (msg) {
+        msg.className = 'text-[11px] font-mono text-tertiary';
+        msg.textContent = `✓ ${res.message || 'Key verified!'}`;
+      }
+    } catch (err) {
+      if (msg) {
+        msg.className = 'text-[11px] font-mono text-rose-400';
+        msg.textContent = `✗ ${err.message}`;
+      }
+    }
+  };
+
+  let _connectFeedAbort = null;
+  let _connectFeedSeq = 0;
+  let _connectFeedEntries = [];
+  let _connectMicActive = false;
+  let _connectRecognition = null;
+  let _connectLastInterimAt = 0;
+  let _connectPingInterval = null;
+
+  window.stopConnectDomainLoops = function () {
+    if (_connectFeedAbort) {
+      try { _connectFeedAbort.abort(); } catch (e) { }
+      _connectFeedAbort = null;
+    }
+    if (_connectPingInterval) {
+      clearInterval(_connectPingInterval);
+      _connectPingInterval = null;
+    }
+  };
+
+  function _isAndroidClient() {
+    return Boolean(window.TadashiAndroidBridge && typeof window.TadashiAndroidBridge.isAndroidApp === 'function' && window.TadashiAndroidBridge.isAndroidApp());
+  }
+
+  function _renderConnectTranscriptList(entries, interim) {
+    const interimEl = document.getElementById('connect-live-interim');
+    const feedEl = document.getElementById('connect-live-feed');
+    if (interimEl) {
+      if (interim && interim.text) {
+        interimEl.classList.remove('hidden');
+        interimEl.innerHTML = `
+          <div class="flex items-center gap-2 text-[11px] font-mono text-primary-container mb-1">
+            <span class="w-2 h-2 rounded-full bg-primary-container animate-ping"></span>
+            <span>SPEAKING ON ${Utils.escapeHtml(interim.deviceName || 'PHONE')}:</span>
+          </div>
+          <p class="text-base sm:text-lg font-medium text-white">${Utils.escapeHtml(interim.text)}</p>
+        `;
+      } else {
+        interimEl.classList.add('hidden');
+        interimEl.innerHTML = '';
+      }
+    }
+    if (!feedEl) return;
+    if (!entries || entries.length === 0) {
+      feedEl.innerHTML = '<div class="p-4 rounded-xl bg-surface-container/40 border border-outline-variant/20 text-xs font-mono text-outline text-center">No spoken phone transcripts yet. Tap <strong class="text-white">Start Phone Mic</strong> on your Android phone and speak — your words appear live here on your laptop.</div>';
+      return;
+    }
+    const items = entries.slice().reverse();
+    feedEl.innerHTML = items.map((item, idx) => {
+      const realIdx = entries.length - 1 - idx;
+      const t = item.createdAt ? new Date(item.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+      return `
+        <div class="p-3.5 rounded-xl bg-surface-container-lowest/90 border border-primary-container/25 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-outline">
+            <span class="text-primary-container font-semibold">${Utils.escapeHtml(item.deviceName || 'Android Phone')} · ${Utils.escapeHtml(item.lang || 'en-IN')}</span>
+            <span>${Utils.escapeHtml(t)}</span>
+          </div>
+          <p class="text-sm sm:text-base text-white leading-relaxed">${Utils.escapeHtml(item.text)}</p>
+          <div class="flex flex-wrap gap-1.5 pt-1 text-[11px] font-mono">
+            <button type="button" onclick="window.createTaskFromConnectEntry(${realIdx})" class="px-2.5 py-1 rounded-lg bg-tertiary/15 border border-tertiary/30 text-tertiary font-semibold">+ Add Task</button>
+            <button type="button" onclick="window.askTadashiFromConnectEntry(${realIdx})" class="px-2.5 py-1 rounded-lg bg-primary-container/15 border border-primary-container/30 text-primary-container font-semibold">Ask TADASHI AI</button>
+            <button type="button" onclick="window.copyConnectEntry(${realIdx})" class="px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/30 text-outline hover:text-white">Copy</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  window.copyConnectEntry = async function (idx) {
+    const entry = _connectFeedEntries[idx];
+    if (!entry) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(entry.text);
+      }
+      if (window.showToast) window.showToast('Copied spoken text to clipboard!');
+    } catch (e) { }
+  };
+
+  window.createTaskFromConnectEntry = function (idx) {
+    const entry = _connectFeedEntries[idx];
+    if (!entry || !window.DB || !window.DB.tasks) return;
+    window.DB.tasks.add({ title: entry.text, priority: 'high', status: 'todo' });
+    if (window.SyncEngine && typeof window.SyncEngine.recordLocalMutation === 'function') {
+      window.SyncEngine.recordLocalMutation({
+        entityId: String(Date.now()),
+        domain: 'tasks',
+        operation: 'upsert',
+        content: { title: entry.text, priority: 'high', status: 'todo' }
+      }).catch(() => {});
+    }
+    if (window.showToast) window.showToast('Created task from phone voice transcript!');
+  };
+
+  window.askTadashiFromConnectEntry = function (idx) {
+    const entry = _connectFeedEntries[idx];
+    if (!entry) return;
+    if (typeof window.openDomainPage === 'function') window.openDomainPage('tadashi');
+    setTimeout(() => {
+      const inp = document.getElementById('domain-ai-prompt-tadashi') || document.getElementById('copilot-input');
+      if (inp) {
+        inp.value = entry.text;
+        inp.focus();
+      }
+    }, 120);
+  };
+
+  window.sendPhoneDataToLaptopUI = async function () {
+    const msg = document.getElementById('connect-data-status');
+    if (!window.SyncEngine || typeof window.SyncEngine.sendPhoneSnapshotToPc !== 'function') {
+      if (msg) msg.textContent = 'SyncEngine not available.';
+      return;
+    }
+    if (msg) msg.textContent = 'Pushing phone data to laptop...';
+    const res = await window.SyncEngine.sendPhoneSnapshotToPc();
+    if (msg) {
+      msg.textContent = res.ok
+        ? `✓ Sent ${res.stagedCount} items (${res.replicaCount} total in encrypted replica) to Laptop!`
+        : `✗ ${res.error || 'Sync failed — check pairing'}`;
+    }
+    if (window.showToast) window.showToast(res.ok ? 'Phone data sent to Laptop!' : (res.error || 'Sync failed'));
+  };
+
+  window.sendManualConnectTranscriptUI = async function () {
+    const inp = document.getElementById('connect-manual-voice-input');
+    const modeSel = document.getElementById('connect-mic-mode');
+    const langSel = document.getElementById('connect-mic-lang');
+    const statusEl = document.getElementById('connect-mic-status');
+    const text = (inp ? inp.value : '').trim();
+    if (!text) return;
+    if (!window.SyncEngine || typeof window.SyncEngine.sendVoiceTranscript !== 'function') {
+      if (statusEl) statusEl.textContent = 'Pair with Laptop first to stream voice.';
+      return;
+    }
+    const mode = modeSel ? modeSel.value : 'display_only';
+    const lang = langSel ? langSel.value : 'en-IN';
+    const res = await window.SyncEngine.sendVoiceTranscript({ text, isFinal: true, lang, mode });
+    if (res.ok) {
+      if (inp) inp.value = '';
+      if (statusEl) statusEl.textContent = '✓ Displayed on Laptop screen!';
+    } else {
+      if (statusEl) statusEl.textContent = `✗ ${res.error || 'Failed to stream to Laptop'}`;
+    }
+  };
+
+  window.toggleConnectPhoneMic = function () {
+    const btn = document.getElementById('connect-mic-toggle-btn');
+    const statusEl = document.getElementById('connect-mic-status');
+    const SR = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
+
+    if (_connectMicActive) {
+      _connectMicActive = false;
+      if (_connectRecognition) {
+        try { _connectRecognition.stop(); } catch (e) { }
+        _connectRecognition = null;
+      }
+      if (btn) btn.innerHTML = '<span class="material-symbols-outlined text-[18px]">mic</span><span>Start Phone Mic → Laptop</span>';
+      if (statusEl) statusEl.textContent = 'Phone mic stopped.';
+      if (window.SyncEngine && window.SyncEngine.pingConnectGateway) {
+        window.SyncEngine.pingConnectGateway({ micActive: false }).catch(() => {});
+      }
+      return;
+    }
+
+    if (!SR) {
+      if (statusEl) statusEl.textContent = 'Web Speech API unavailable here — use your keyboard Mic key inside the quick speech box below & tap Send.';
+      return;
+    }
+
+    const langSel = document.getElementById('connect-mic-lang');
+    const modeSel = document.getElementById('connect-mic-mode');
+    const rec = new SR();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = langSel ? langSel.value : 'en-IN';
+    _connectRecognition = rec;
+    _connectMicActive = true;
+
+    if (btn) btn.innerHTML = '<span class="material-symbols-outlined text-[18px] animate-pulse">graphic_eq</span><span>Stop Live Phone Mic</span>';
+    if (statusEl) statusEl.textContent = 'Listening on phone mic — streaming to laptop...';
+
+    rec.onresult = (event) => {
+      if (!window.SyncEngine || typeof window.SyncEngine.sendVoiceTranscript !== 'function') return;
+      let interimText = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        const transcript = (result[0] && result[0].transcript) ? result[0].transcript.trim() : '';
+        if (!transcript) continue;
+        const mode = modeSel ? modeSel.value : 'display_only';
+        if (result.isFinal) {
+          window.SyncEngine.sendVoiceTranscript({
+            text: transcript,
+            isFinal: true,
+            confidence: result[0] ? result[0].confidence : null,
+            lang: rec.lang,
+            mode,
+            micActive: true
+          }).catch(() => {});
+          if (statusEl) statusEl.textContent = `Sent: "${transcript}"`;
+        } else {
+          interimText += (interimText ? ' ' : '') + transcript;
+        }
+      }
+      const now = Date.now();
+      if (interimText && now - _connectLastInterimAt >= 250) {
+        _connectLastInterimAt = now;
+        window.SyncEngine.sendVoiceTranscript({
+          text: interimText,
+          isFinal: false,
+          lang: rec.lang,
+          mode: modeSel ? modeSel.value : 'display_only',
+          micActive: true
+        }).catch(() => {});
+      }
+    };
+
+    rec.onerror = (ev) => {
+      if (statusEl) statusEl.textContent = `Mic warning (${ev.error || 'error'}) — you can also dictate into the box below.`;
+      _connectMicActive = false;
+      if (btn) btn.innerHTML = '<span class="material-symbols-outlined text-[18px]">mic</span><span>Start Phone Mic → Laptop</span>';
+    };
+
+    rec.onend = () => {
+      if (_connectMicActive) {
+        try { rec.start(); } catch (e) { _connectMicActive = false; }
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (err) {
+      _connectMicActive = false;
+      if (statusEl) statusEl.textContent = `Could not start mic: ${err.message}`;
+    }
+  };
+
+  window.initConnectDomainUI = function () {
+    window.stopConnectDomainLoops();
+    if (_isAndroidClient()) {
+      if (window.SyncEngine && window.SyncEngine.pingConnectGateway) {
+        window.SyncEngine.pingConnectGateway({ micActive: _connectMicActive }).catch(() => {});
+        _connectPingInterval = setInterval(() => {
+          if (currentDomainId !== 'connect') return window.stopConnectDomainLoops();
+          window.SyncEngine.pingConnectGateway({ micActive: _connectMicActive }).catch(() => {});
+        }, 4000);
+      }
+    }
+  };
+
+  function renderConnectDomain(s) {
+    const isAndroid = _isAndroidClient();
+    const pairedToken = (window.SyncEngine && window.SyncEngine.getSessionToken) ? window.SyncEngine.getSessionToken() : '';
+    const savedEndpoint = (window.TadashiAndroidBridge && window.TadashiAndroidBridge.getPcEndpoint)
+      ? window.TadashiAndroidBridge.getPcEndpoint()
+      : '';
+
+    return `
+      <div class="space-y-6 max-w-6xl mx-auto pb-12" id="connect-domain-container">
+
+        <!-- 1. Phone <-> Laptop Link Header & Quick Pairing -->
+        <div class="p-5 rounded-2xl glass-surface border border-cyan-500/30 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-white flex items-center gap-2">
+                <span class="material-symbols-outlined text-primary-container">phonelink</span>
+                Phone ↔ Laptop Direct Neural Link
+              </h3>
+              <p class="text-xs font-mono text-outline">Establish a trusted LAN or Tailscale bridge for live phone microphone streaming and phone data sync.</p>
+            </div>
+            <span class="text-xs font-mono px-3 py-1 rounded-full ${pairedToken || !isAndroid ? 'bg-tertiary/15 text-tertiary border border-tertiary/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}">
+              ${isAndroid ? (pairedToken ? 'Phone Paired' : 'Unpaired') : 'Laptop Host Mode'}
+            </span>
+          </div>
+
+          <div class="space-y-2.5 text-xs font-mono">
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input type="text" id="android-qr-pair-input"
+                placeholder="Paste QR pairing URI from Laptop (tadashi://pair?...)"
+                class="flex-1 bg-surface-container/70 border border-outline-variant/30 rounded-lg px-3 py-2 text-white placeholder:text-outline/50 outline-none" />
+              <button type="button" onclick="if(window.pairAndroidWithQrUI)window.pairAndroidWithQrUI();" class="px-4 py-2 rounded-lg bg-tertiary text-black font-bold shrink-0">Pair With Laptop</button>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input type="text" id="android-pc-endpoint-input"
+                value="${Utils.escapeHtml(savedEndpoint)}"
+                placeholder="http://192.168.x.x:3443 or Tailscale URL"
+                class="flex-1 bg-surface-container/70 border border-outline-variant/30 rounded-lg px-3 py-2 text-white placeholder:text-outline/50 outline-none" />
+              <button type="button" onclick="if(window.saveAndroidPcEndpointUI)window.saveAndroidPcEndpointUI();" class="px-3.5 py-2 rounded-lg bg-surface-container border border-outline-variant/30 text-white font-semibold shrink-0">Save Laptop URL</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Live Phone Mic -> Laptop Display -->
+        <div class="p-5 rounded-2xl glass-surface border border-primary-container/30 space-y-4">
+          <div>
+            <h3 class="text-base font-bold text-white flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary-container">mic</span>
+              Live Phone Mic → Laptop Display
+            </h3>
+            <p class="text-xs font-mono text-outline">Speak into your phone microphone — live transcripts stream onto your laptop screen in real time.</p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+            <select id="connect-mic-lang" class="px-3 py-2 rounded-lg bg-surface-container border border-outline-variant/30 text-white">
+              <option value="en-IN">English (India)</option>
+              <option value="hi-IN">Hindi (hi-IN)</option>
+              <option value="en-US">English (US)</option>
+            </select>
+            <select id="connect-mic-mode" class="px-3 py-2 rounded-lg bg-surface-container border border-outline-variant/30 text-white">
+              <option value="display_only">Display Live on Laptop</option>
+              <option value="send_to_assistant">Display + Flag for TADASHI AI</option>
+            </select>
+            <button type="button" id="connect-mic-toggle-btn" onclick="window.toggleConnectPhoneMic()" class="px-4 py-2 rounded-xl bg-gradient-to-r from-primary-container to-surface-tint text-black font-bold flex items-center gap-1.5 cyan-glow">
+              <span class="material-symbols-outlined text-[18px]">mic</span>
+              <span>Start Phone Mic → Laptop</span>
+            </button>
+          </div>
+          <p id="connect-mic-status" class="text-[11px] font-mono text-outline">Ready to stream microphone transcripts from phone to laptop.</p>
+
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input type="text" id="connect-manual-voice-input"
+              placeholder="Or speak via phone keyboard mic / type text to project onto laptop..."
+              onkeydown="if(event.key==='Enter') window.sendManualConnectTranscriptUI()"
+              class="flex-1 bg-surface-container-lowest/80 border border-outline-variant/30 focus:border-primary-container rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-outline/50 outline-none" />
+            <button type="button" onclick="window.sendManualConnectTranscriptUI()" class="px-4 py-2.5 rounded-xl bg-primary-container/20 border border-primary-container/40 text-primary-container font-mono text-xs font-bold shrink-0">Send to Laptop</button>
+          </div>
+
+          <div id="connect-live-interim" class="hidden p-4 rounded-xl bg-cyan-950/35 border border-primary-container/50"></div>
+          <div id="connect-live-feed" class="space-y-2.5 max-h-[380px] overflow-y-auto">
+            <div class="p-4 rounded-xl bg-surface-container/40 border border-outline-variant/20 text-xs font-mono text-outline text-center">
+              Streamed phrases you speak appear on your laptop Connect screen.
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Take Data From Phone <-> Laptop -->
+        <div class="p-5 rounded-2xl glass-surface border border-tertiary/30 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-base font-bold text-white flex items-center gap-2">
+                <span class="material-symbols-outlined text-tertiary">sync</span>
+                Send Phone Data → Laptop Master DB
+              </h3>
+              <p class="text-xs font-mono text-outline">Transfer tasks, goals, calendar, memories, fitness, nutrition &amp; contacts cleanly with exact-once Contract V1 sync.</p>
+            </div>
+            <div class="flex flex-wrap gap-2 text-xs font-mono">
+              <button type="button" onclick="window.sendPhoneDataToLaptopUI()" class="px-4 py-2 rounded-xl bg-tertiary text-black font-bold">Send Phone Data to Laptop Now</button>
+              <button type="button" onclick="if(window.syncAndroidNowUI)window.syncAndroidNowUI();" class="px-3.5 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-white">2-Way Sync</button>
+            </div>
+          </div>
+          <p id="connect-data-status" class="text-xs font-mono text-outline">All offline phone edits queue safely in encrypted SQLCipher and converge cleanly when linked.</p>
+        </div>
+
+        <!-- 4. Direct API Key Fix & Verification -->
+        <div class="p-5 rounded-2xl glass-surface border border-primary-container/25 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span class="material-symbols-outlined text-primary-container text-[18px]">vpn_key</span>
+                AI API Key Direct Setup (Phone &amp; Laptop)
+              </h3>
+              <p class="text-[11px] font-mono text-outline">Paste your Gemini / OpenAI / Claude key directly below if the key modal was hard to tap on mobile.</p>
+            </div>
+            <button type="button" onclick="if(typeof openApiKeyModal==='function')openApiKeyModal();" class="px-3.5 py-1.5 rounded-lg bg-surface-container border border-primary-container/30 text-primary-container font-mono text-xs font-semibold">Full Key Window</button>
+          </div>
+          ${renderInlineApiKeyBar('connect')}
+        </div>
+
+      </div>
+    `;
+  }
 
   // ============================================================
   // 23. UPDATE CENTER DOMAIN (Live In-App Patching & Manifest OTA)

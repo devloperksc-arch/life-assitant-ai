@@ -99,7 +99,13 @@
         }
       }
       _initialized = true;
-      return { ok: true, mode: getBackendMode() };
+      const mode = getBackendMode();
+      try {
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('tadashi:secure-storage-ready', { detail: { mode } }));
+        }
+      } catch (e) { }
+      return { ok: true, mode };
     })();
 
     return _initPromise;
@@ -147,6 +153,7 @@
         try { localStorage.removeItem(key); } catch (e) { }
         return true;
       } catch (e) {
+        console.warn('[SecureStorage] Native Keystore set failed:', e && e.message);
         return false;
       }
     }

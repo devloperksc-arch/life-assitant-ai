@@ -38,15 +38,14 @@
   }
 
   function getPcEndpoint() {
-    const stored = window.SecureStorage
-      ? window.SecureStorage.getItem(PC_ENDPOINT_KEY)
-      : (localStorage.getItem(PC_ENDPOINT_KEY) || '');
+    const readKey = (k) => (window.SecureStorage
+      ? window.SecureStorage.getItem(k)
+      : (localStorage.getItem(k) || ''));
+    const stored = readKey(PC_ENDPOINT_KEY);
     if (stored) return stored;
-    if (window.SyncEngine && typeof window.SyncEngine.getServerUrl === 'function') {
-      const syncUrl = window.SyncEngine.getServerUrl();
-      if (syncUrl && !(isAndroidApp() && isLoopbackUrl(syncUrl))) {
-        return syncUrl;
-      }
+    const syncUrl = readKey('tadashi_sync_server_url');
+    if (syncUrl && !(isAndroidApp() && isLoopbackUrl(syncUrl))) {
+      return syncUrl;
     }
     return isAndroidApp() ? '' : 'http://127.0.0.1:3000';
   }
