@@ -3807,9 +3807,150 @@
         <p class="text-xs text-outline font-mono leading-relaxed">
           System analytics aggregates live telemetry from your Dedicated PC Database across all 23 domains for Master's daily &amp; weekly briefings.
         </p>
+
+        <!-- Trusted PC Agent Activity Hub (PC Agent M1) -->
+        <div class="pt-4 mt-4 border-t border-outline-variant/20 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h5 class="text-xs font-bold text-white flex items-center gap-2">
+                <span class="material-symbols-outlined text-primary-container text-[17px]">shield_lock</span>
+                Trusted PC Agent Activity &amp; Approvals (M1)
+              </h5>
+              <p class="text-[11px] text-outline font-mono">Authenticated backend execution, scopes, approvals, emergency stop &amp; audit trail.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 font-mono text-xs">
+              <button type="button" onclick="window.refreshPcAgentActivityUI()" class="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-white">Refresh</button>
+              <button type="button" onclick="window.runHarmlessPcM1PipelineUI()" class="px-3 py-1.5 rounded-lg bg-primary-container text-black font-bold hover:bg-surface-tint">Run M1 Verify Pipeline</button>
+              <button type="button" onclick="window.pcAgentControlUI('emergency_stop')" class="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-bold">Emergency Stop</button>
+            </div>
+          </div>
+          <div id="pc-agent-activity-panel" class="p-3.5 rounded-xl bg-surface-container-lowest/90 border border-outline-variant/20 text-xs font-mono text-outline">
+            Click <strong class="text-white">Refresh</strong> to load live PC Agent jobs, scopes, and pending approvals.
+          </div>
+        </div>
       </div>
     `;
   }
+
+  let _pcAgentToken = '';
+  async function _getPcAgentToken() {
+    if (_pcAgentToken) return _pcAgentToken;
+    if (typeof fetch !== 'function' || typeof window === 'undefined' || !window.location || window.location.protocol === 'file:') return '';
+    try {
+      const res = await fetch('/api/local-session', { cache: 'no-store' });
+      if (res && res.ok) {
+        const d = await res.json();
+        if (d && d.localToken) _pcAgentToken = d.localToken;
+      }
+    } catch (e) { }
+    return _pcAgentToken;
+  }
+
+  window.refreshPcAgentActivityUI = async function () {
+    const panel = document.getElementById('pc-agent-activity-panel');
+    if (!panel) return;
+    try {
+      const token = await _getPcAgentToken();
+      const res = await fetch('/api/agent/activity', { headers: token ? { 'X-Tadashi-Local-Token': token } : {} });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        panel.innerHTML = `<span class="text-rose-400">${Utils.escapeHtml(data.error || 'Unable to load PC Agent activity')}</span>`;
+        return;
+      }
+      const scopesHtml = (data.grants?.scopes || []).map(sc =>
+        `<span class="px-2 py-0.5 rounded bg-primary-container/15 text-primary-container border border-primary-container/30 text-[10px]">${Utils.escapeHtml(sc)}</span>`
+      ).join(' ');
+      const approvalsHtml = (data.pendingApprovals || []).length
+        ? data.pendingApprovals.map(a => `
+          <div class="p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/40 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p class="text-amber-300 font-bold">Approval Required: ${Utils.escapeHtml(a.intent)}</p>
+              <p class="text-[10px] text-outline">${Utils.escapeHtml((a.steps || []).map(s => s.toolName).join(', '))}</p>
+            </div>
+            <div class="flex gap-2">
+              <button type="button" onclick="window.resolvePcApprovalUI('${Utils.escapeHtml(a.id)}', 'approve')" class="px-2.5 py-1 rounded bg-tertiary text-black font-bold text-[11px]">Approve</button>
+              <button type="button" onclick="window.resolvePcApprovalUI('${Utils.escapeHtml(a.id)}', 'reject')" class="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 text-[11px]">Reject</button>
+            </div>
+          </div>
+        `).join('')
+        : '<p class="text-[11px] text-outline/80">No pending approvals.</p>';
+      const jobsHtml = (data.jobs || []).slice(0, 6).map(j => `
+        <div class="p-2 rounded-lg bg-surface-container/60 border border-outline-variant/15 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-white truncate">${Utils.escapeHtml(j.intent)}</p>
+            <p class="text-[10px] text-outline">Status: <span class="text-primary-container">${Utils.escapeHtml(j.status)}</span>${j.outcome ? ' · Outcome: ' + Utils.escapeHtml(j.outcome) : ''}</p>
+          </div>
+          ${['pending_approval', 'queued', 'running'].includes(j.status) ? `<button type="button" onclick="window.cancelPcJobUI('${Utils.escapeHtml(j.id)}')" class="px-2 py-1 rounded bg-rose-500/20 text-rose-300 text-[10px]">Cancel</button>` : ''}
+        </div>
+      `).join('') || '<p class="text-[11px] text-outline/80">No tracked PC agent jobs yet.</p>';
+
+      panel.innerHTML = `
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-white">State: <strong class="${data.emergencyStopped ? 'text-rose-400' : 'text-tertiary'}">${data.emergencyStopped ? 'EMERGENCY STOPPED' : (data.paused ? 'PAUSED' : 'ACTIVE')}</strong></span>
+            <div class="flex flex-wrap gap-1.5">
+              ${data.emergencyStopped ? `<button type="button" onclick="window.pcAgentControlUI('resume_emergency')" class="px-2.5 py-1 rounded bg-tertiary text-black font-bold text-[11px]">Resume Emergency Stop</button>` : ''}
+              <button type="button" onclick="window.pcAgentControlUI('${data.paused ? 'resume' : 'pause'}')" class="px-2.5 py-1 rounded bg-surface-container border border-outline-variant/30 text-white text-[11px]">${data.paused ? 'Resume Queue' : 'Pause Queue'}</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5"><span class="text-[10px] text-outline">Scopes:</span> ${scopesHtml}</div>
+          <div class="space-y-1.5"><p class="text-[11px] text-white font-semibold">Pending Approvals</p>${approvalsHtml}</div>
+          <div class="space-y-1.5"><p class="text-[11px] text-white font-semibold">Recent Tracked Jobs</p>${jobsHtml}</div>
+        </div>
+      `;
+    } catch (err) {
+      panel.innerHTML = `<span class="text-rose-400">${Utils.escapeHtml(err.message)}</span>`;
+    }
+  };
+
+  window.runHarmlessPcM1PipelineUI = async function () {
+    const token = await _getPcAgentToken();
+    const res = await fetch('/api/agent/jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Tadashi-Local-Token': token } : {}) },
+      body: JSON.stringify({
+        intent: 'M1 Harmless Verification: read host metrics + approval-gated health note',
+        steps: [
+          { toolName: 'pc.system.metrics', args: {} },
+          { toolName: 'pc.workspace.write_health_note', args: { note: 'Verified M1 pipeline from Agent Activity UI' } }
+        ]
+      })
+    });
+    const d = await res.json();
+    if (window.showToast) window.showToast(d.ok ? 'M1 job queued (awaiting approval).' : (d.error || 'Failed to submit job'));
+    await window.refreshPcAgentActivityUI();
+  };
+
+  window.resolvePcApprovalUI = async function (approvalId, decision) {
+    const token = await _getPcAgentToken();
+    const res = await fetch(`/api/agent/approvals/${encodeURIComponent(approvalId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Tadashi-Local-Token': token } : {}) },
+      body: JSON.stringify({ decision })
+    });
+    const d = await res.json();
+    if (window.showToast) window.showToast(d.ok ? `Approval ${decision}d (${d.job?.status || 'done'}).` : (d.error || 'Approval action failed'));
+    await window.refreshPcAgentActivityUI();
+  };
+
+  window.cancelPcJobUI = async function (jobId) {
+    const token = await _getPcAgentToken();
+    await fetch(`/api/agent/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST',
+      headers: token ? { 'X-Tadashi-Local-Token': token } : {}
+    });
+    await window.refreshPcAgentActivityUI();
+  };
+
+  window.pcAgentControlUI = async function (action) {
+    const token = await _getPcAgentToken();
+    await fetch('/api/agent/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Tadashi-Local-Token': token } : {}) },
+      body: JSON.stringify({ action })
+    });
+    await window.refreshPcAgentActivityUI();
+  };
 
   // --- 22. SETTINGS ---
   function renderSettingsDomain(s) {

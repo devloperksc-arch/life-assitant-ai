@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { proxyConnectorRequest, listConfiguredConnectorSecrets } = require('../server/src/connectors');
+const { PCExecutionService } = require('../server/src/agent/pc-execution-service');
 
 const DEFAULT_PORT = 8000;
 const BIND_HOST = '127.0.0.1';
@@ -163,8 +164,15 @@ function createServerHandler(options = {}) {
   const dataDir = options.dataDir || path.join(rootDir, 'data');
   const backupDir = options.backupDir || path.join(dataDir, 'backups');
   const localDbFile = options.localDbFile || path.join(dataDir, 'tadashi-pc-db.json');
+  const agentStoreFile = options.agentStoreFile || path.join(dataDir, 'tadashi-pc-agent-store.json');
   const localSessionToken = options.localSessionToken || crypto.randomBytes(32).toString('hex');
   const getPort = typeof options.getPort === 'function' ? options.getPort : () => DEFAULT_PORT;
+  const pcExecService = options.pcExecService || new PCExecutionService({
+    rootDir,
+    dataDir,
+    storeFile: agentStoreFile,
+    approvedWorkspaceRoot: options.approvedWorkspaceRoot || rootDir
+  });
 
   function hasValidLocalToken(req) {
     const provided = String(req.headers['x-tadashi-local-token'] || '').trim();
@@ -291,6 +299,70 @@ function createServerHandler(options = {}) {
         return sendJson(res, result.ok ? 200 : (result.status || 400), result, allowedOrigin);
       } catch (err) {
         return sendJson(res, err.status || 400, { ok: false, error: err.message || 'Invalid JSON body' }, allowedOrigin);
+      }
+    }
+
+    // Trusted PC Execution Service routes (PC Agent M1)
+    if (req.method === 'GET' && pathname === '/api/agent/activity') {
+      return sendJson(res, 200, pcExecService.getActivitySnapshot(), allowedOrigin);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/agent/jobs') {
+      try {
+        const body = await readJsonBody(req, 512 * 1024);
+        const result = await pcExecService.submitJob(body);
+        return sendJson(res, result.ok ? 200 : (result.status || 400), result, allowedOrigin);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { ok: false, error: err.message || 'Invalid job request' }, allowedOrigin);
+      }
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/agent/approvals/')) {
+      const approvalId = pathname.slice('/api/agent/approvals/'.length).trim();
+      try {
+        const body = await readJsonBody(req, 64 * 1024);
+        const result = await pcExecService.resolveApproval(approvalId, body.decision);
+        return sendJson(res, result.ok ? 200 : (result.status || 400), result, allowedOrigin);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { ok: false, error: err.message || 'Invalid approval payload' }, allowedOrigin);
+      }
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/agent/jobs/') && pathname.endsWith('/cancel')) {
+      const jobId = pathname.slice('/api/agent/jobs/'.length, -('/cancel'.length)).trim();
+      const result = pcExecService.cancelJob(jobId);
+      return sendJson(res, result.ok ? 200 : (result.status || 400), result, allowedOrigin);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/agent/control') {
+      try {
+        const body = await readJsonBody(req, 64 * 1024);
+        let result;
+        switch (body.action) {
+          case 'pause':
+            result = pcExecService.setPaused(true);
+            break;
+          case 'resume':
+            result = pcExecService.setPaused(false);
+            break;
+          case 'emergency_stop':
+            result = pcExecService.emergencyStop(body.reason || 'User initiated emergency stop');
+            break;
+          case 'resume_emergency':
+            result = pcExecService.resumeEmergencyStop();
+            break;
+          case 'grant_scope':
+            result = pcExecService.grantScope(body.scope);
+            break;
+          case 'revoke_scope':
+            result = pcExecService.revokeScope(body.scope);
+            break;
+          default:
+            return sendJson(res, 400, { ok: false, error: `Unknown control action "${body.action}"` }, allowedOrigin);
+        }
+        return sendJson(res, result.ok ? 200 : 400, result, allowedOrigin);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { ok: false, error: err.message || 'Invalid control payload' }, allowedOrigin);
       }
     }
 

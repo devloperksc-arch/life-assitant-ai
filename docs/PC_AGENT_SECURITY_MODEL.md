@@ -32,7 +32,9 @@
   - Backed up live personal DB (`data/backups/tadashi-pc-db.pre-m0.json`) and branched `feat/pc-agent-m0-p0`.
   - Audited modules (`docs/PC_AGENT_BASELINE_AUDIT.md`), designed contracts (`docs/PC_AGENT_TOOL_CONTRACTS.md`) & security model (`docs/PC_AGENT_SECURITY_MODEL.md`).
   - Fixed all P0 vulnerabilities in `scripts/static-server.js` & `server/src/connectors.js` and verified with `scripts/test-p0-security.js`.
-- [ ] **M1 — Trusted PC Execution Service:** Authenticated backend tool dispatcher, durable job queue in PC master DB, approvals UI, audit logs, pause/cancel, emergency stop.
+- [x] **M1 — Trusted PC Execution Service:**
+  - Implemented `server/src/agent/pc-execution-service.js` (`PCExecutionService`) with durable JSON persistence (`data/tadashi-pc-agent-store.json`), schema validation, scope enforcement, short-lived cryptographic backend approval tokens, pause/cancel, emergency stop, and read-back verification.
+  - Wired authenticated `/api/agent/*` routes into `scripts/static-server.js` and added the Agent Activity & Approvals panel to Domain 21 (`System Analytics` in `js/domain-pages.js`), verified by `scripts/test-pc-agent-m1.js` (8/8).
 - [ ] **M2 — Scoped Filesystem Adapter:** Folder grants, read/search/write/move/trash, symlink/traversal hardening.
 - [ ] **M3 — Isolated Chrome Adapter:** Separate Tadashi Chrome/Playwright profile, domain allowlist, untrusted page guardrails, external submit approval gate.
 - [ ] **M4 — Antigravity Developer Task Hub:** `manual_handoff` workflow + git worktrees/diff/test verification + conditional supported CLI/SDK evaluation.
