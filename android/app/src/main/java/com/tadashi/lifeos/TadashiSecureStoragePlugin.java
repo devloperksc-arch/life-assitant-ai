@@ -113,7 +113,21 @@ public class TadashiSecureStoragePlugin extends Plugin {
             ret.put("sdk", Build.VERSION.SDK_INT);
             call.resolve(ret);
         } catch (Exception e) {
-            call.reject("Keystore encryption failed: " + e.getMessage(), e);
+            // If AndroidKeyStore key alias was invalidated across OS lockscreen changes, regenerate cleanly and retry once
+            try {
+                KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
+                keyStore.load(null);
+                keyStore.deleteEntry(KEY_ALIAS);
+                String encrypted = encrypt(value);
+                getPrefs().edit().putString(key, encrypted).apply();
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("recovered", true);
+                ret.put("sdk", Build.VERSION.SDK_INT);
+                call.resolve(ret);
+            } catch (Exception retryEx) {
+                call.reject("Keystore encryption failed: " + retryEx.getMessage(), retryEx);
+            }
         }
     }
 
@@ -137,7 +151,12 @@ public class TadashiSecureStoragePlugin extends Plugin {
             ret.put("value", value);
             call.resolve(ret);
         } catch (Exception e) {
-            call.reject("Keystore decryption failed: " + e.getMessage(), e);
+            // Clear stale unreadable ciphertext (e.g. from OS key reset) so new saves never wedge
+            getPrefs().edit().remove(key).apply();
+            JSObject ret = new JSObject();
+            ret.put("value", "");
+            ret.put("resetCorrupt", true);
+            call.resolve(ret);
         }
     }
 
