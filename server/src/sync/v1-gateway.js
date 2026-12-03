@@ -7,9 +7,19 @@
 // ============================================================
 
 const fs = require('fs');
+const path = require('path');
 const http = require('http');
 const https = require('https');
 const { createConnectHub } = require('./connect-hub');
+
+function resolveLocalApkPath() {
+  const candidates = [
+    path.resolve(__dirname, '..', '..', '..', 'android', 'dist-android', 'TADASHI-LifeOS-debug.apk'),
+    path.resolve(__dirname, '..', '..', 'dist-android', 'TADASHI-LifeOS-debug.apk'),
+    path.resolve(__dirname, '..', '..', '..', '..', 'tadashi complete architet', 'android', 'dist-android', 'TADASHI-LifeOS-debug.apk')
+  ];
+  return candidates.find(p => fs.existsSync(p)) || null;
+}
 
 const DEFAULT_GATEWAY_PORT = 3443;
 const DEFAULT_GATEWAY_HOST = '127.0.0.1';
@@ -121,6 +131,23 @@ function createV1GatewayHandler(options = {}) {
     const method = req.method;
 
     try {
+      // 0. Direct read-only Android APK download over LAN with exact Android Package MIME type
+      if (method === 'GET' && (pathname === '/apk' || pathname === '/download/tadashi.apk')) {
+        const apkPath = resolveLocalApkPath();
+        if (!apkPath) {
+          return sendErr(res, 404, 'APK_NOT_FOUND', 'TADASHI-LifeOS-debug.apk not built on this host yet.');
+        }
+        const stat = fs.statSync(apkPath);
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.android.package-archive',
+          'Content-Disposition': 'attachment; filename="TADASHI-LifeOS-debug.apk"',
+          'Content-Length': stat.size,
+          'Cache-Control': 'no-store'
+        });
+        fs.createReadStream(apkPath).pipe(res);
+        return;
+      }
+
       // 1. Minimal safe healthcheck (zero PII or secrets)
       if (method === 'GET' && pathname === '/v1/health') {
         const meta = masterStore.getMetadata();

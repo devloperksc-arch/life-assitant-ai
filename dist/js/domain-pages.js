@@ -4694,6 +4694,7 @@ cd freellmapi && npm install && npm run dev
 
     if (box) {
       const lans = (d.lanAddresses || []).map(l => `<span class="px-2 py-0.5 rounded bg-surface-container border border-cyan-500/30 text-cyan-300 select-all">${Utils.escapeHtml(l.url)}</span>`).join(' ');
+      const apkLinks = (d.lanAddresses || []).map(l => `<span class="px-2 py-0.5 rounded bg-tertiary/15 border border-tertiary/30 text-tertiary select-all">${Utils.escapeHtml(l.url)}/apk</span>`).join(' ');
       box.innerHTML = `
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -4702,6 +4703,12 @@ cd freellmapi && npm install && npm run dev
               <span>Phone URLs:</span>
               ${lans || '<span class="text-outline">127.0.0.1:3443</span>'}
             </div>
+            ${d.running ? `
+              <div class="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-mono text-outline">
+                <span>Direct Phone APK Download (open in phone browser):</span>
+                ${apkLinks || '<span class="text-tertiary">http://127.0.0.1:3443/apk</span>'}
+              </div>
+            ` : ''}
           </div>
           <div class="flex flex-wrap gap-2 text-xs font-mono">
             <button type="button" onclick="window.startConnectLanGatewayUI(${!d.running})" class="px-3 py-1.5 rounded-lg ${d.running ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' : 'bg-tertiary text-black font-bold'}">${d.running ? 'Stop Bridge' : 'Start LAN Bridge (0.0.0.0:3443)'}</button>
