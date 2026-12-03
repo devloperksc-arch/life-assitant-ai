@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tadashi.local/schemas/agent-tool-envelope-v1.schema.json",
+  "title": "TADASHI Agent Tool & Job Envelope V1",
+  "type": "object",
+  "definitions": {
+    "ToolCallProposal": {
+      "type": "object",
+      "required": ["jobId", "stepId", "toolName", "arguments", "idempotencyKey", "originDeviceId", "riskTier"],
+      "additionalProperties": false,
+      "properties": {
+        "jobId": { "type": "string", "minLength": 4, "maxLength": 96 },
+        "stepId": { "type": "string", "minLength": 4, "maxLength": 96 },
+        "toolName": { "type": "string", "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$" },
+        "arguments": { "type": "object" },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 96 },
+        "originDeviceId": { "type": "string", "pattern": "^dev_[a-z]+_[a-zA-Z0-9_-]{4,48}$" },
+        "riskTier": { "type": "string", "enum": ["read", "low_reversible", "external_share", "destructive", "financial_security", "developer_publish"] },
+        "approvalId": { "type": ["string", "null"] }
+      }
+    },
+    "ToolReceipt": {
+      "type": "object",
+      "required": ["jobId", "stepId", "state", "verified"],
+      "additionalProperties": false,
+      "properties": {
+        "jobId": { "type": "string" },
+        "stepId": { "type": "string" },
+        "state": { "type": "string", "enum": ["succeeded", "failed", "pending_approval", "waiting_for_pc", "cancelled", "unverified"] },
+        "verified": { "type": "boolean" },
+        "resultRef": { "type": ["string", "null"] },
+        "auditId": { "type": ["string", "null"] },
+        "error": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
