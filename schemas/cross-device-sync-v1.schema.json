@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tadashi.local/schemas/cross-device-sync-v1.schema.json",
+  "title": "TADASHI Cross-Device Sync Contract V1",
+  "type": "object",
+  "definitions": {
+    "SyncRecord": {
+      "type": "object",
+      "required": ["entityId", "domain", "userId", "canonicalVersion", "serverSeq", "originDeviceId", "createdAt", "updatedAt", "privacyClass", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "entityId": { "type": "string", "pattern": "^[a-z0-9_]+_[a-zA-Z0-9_-]{4,64}$" },
+        "domain": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "userId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "canonicalVersion": { "type": "integer", "minimum": 1 },
+        "serverSeq": { "type": "integer", "minimum": 0 },
+        "originDeviceId": { "type": "string", "pattern": "^dev_[a-z]+_[a-zA-Z0-9_-]{4,48}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "deletedAt": { "type": ["string", "null"], "format": "date-time" },
+        "privacyClass": { "type": "string", "enum": ["standard", "sensitive", "local_only"] },
+        "content": { "type": ["object", "null"] }
+      }
+    },
+    "SyncMutation": {
+      "type": "object",
+      "required": ["opId", "deviceId", "entityId", "domain", "operation", "baseVersion", "payload", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "opId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+        "deviceId": { "type": "string", "pattern": "^dev_[a-z]+_[a-zA-Z0-9_-]{4,48}$" },
+        "entityId": { "type": "string", "pattern": "^[a-z0-9_]+_[a-zA-Z0-9_-]{4,64}$" },
+        "domain": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "operation": { "type": "string", "enum": ["create", "update", "delete"] },
+        "baseVersion": { "type": "integer", "minimum": 0 },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}
