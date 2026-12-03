@@ -1,13 +1,18 @@
-// Lightweight, rock-solid static server for TADASHI LifeOS
+// Hardened loopback-only static & local companion server for TADASHI LifeOS (M0/P0)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { proxyConnectorRequest, listConfiguredConnectorSecrets } = require('../server/src/connectors');
 
-const PORT = 8000;
+const DEFAULT_PORT = 8000;
+const BIND_HOST = '127.0.0.1';
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT, 'data');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const LOCAL_DB_FILE = path.join(DATA_DIR, 'tadashi-pc-db.json');
+const MAX_LOCAL_DB_BYTES = 5 * 1024 * 1024;
+const MAX_BACKUPS = 10;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -23,154 +28,390 @@ const MIME_TYPES = {
   '.woff': 'font/woff'
 };
 
-const server = http.createServer((req, res) => {
-  // Health check endpoint
-  if (req.url === '/health' || req.url === '/api/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ status: 'ok', uptime: process.uptime() }));
-    return;
-  }
-
-  // Local environment configuration bridge (reads gitignored .env / process.env)
-  if (req.url === '/api/config' || req.url === '/api/env-config') {
-    let geminiKey = process.env.GEMINI_API_KEY || '';
-    if (!geminiKey) {
-      try {
-        const envPath = path.join(ROOT, '.env');
-        if (fs.existsSync(envPath)) {
-          const envText = fs.readFileSync(envPath, 'utf8');
-          const m = envText.match(/^\s*GEMINI_API_KEY\s*=\s*([^\r\n#]+)/m);
-          if (m) geminiKey = m[1].trim();
-        }
-      } catch(e) {}
-    }
-    res.writeHead(200, {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-cache, no-store, must-revalidate'
-    });
-    res.end(JSON.stringify({ geminiKey }));
-    return;
-  }
-
-  // Universal Connector env-secret discovery (returns key names ONLY, never values)
-  if (req.method === 'GET' && req.url === '/api/connectors/secrets') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
-    res.end(JSON.stringify({ ok: true, secretEnvNames: listConfiguredConnectorSecrets() }));
-    return;
-  }
-
-  // Dedicated PC Database persistence (data/tadashi-pc-db.json, gitignored, no secrets)
-  if (req.url === '/api/local-db') {
-    if (req.method === 'GET') {
-      try {
-        if (!fs.existsSync(LOCAL_DB_FILE)) {
-          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify({ ok: true, exists: false, snapshot: null }));
-          return;
-        }
-        const raw = fs.readFileSync(LOCAL_DB_FILE, 'utf8');
-        const snapshot = JSON.parse(raw);
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ ok: true, exists: true, snapshot }));
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err.message }));
+function readServerGeminiKey(rootDir = ROOT) {
+  let geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!geminiKey) {
+    try {
+      const envPath = path.join(rootDir, '.env');
+      if (fs.existsSync(envPath)) {
+        const envText = fs.readFileSync(envPath, 'utf8');
+        const m = envText.match(/^\s*GEMINI_API_KEY\s*=\s*([^\r\n#]+)/m);
+        if (m) geminiKey = m[1].trim().replace(/^["']|["']$/g, '');
       }
+    } catch (e) {}
+  }
+  return geminiKey;
+}
+
+function isLoopbackHostname(hostname) {
+  if (!hostname || typeof hostname !== 'string') return false;
+  const h = hostname.trim().toLowerCase();
+  return h === '127.0.0.1' || h === 'localhost' || h === '[::1]';
+}
+
+function validateLoopbackRequest(req, activePort) {
+  const hostHeader = req.headers.host;
+  if (hostHeader) {
+    try {
+      const parsedHost = new URL(`http://${hostHeader}`);
+      if (!isLoopbackHostname(parsedHost.hostname)) {
+        return { ok: false, status: 403, error: 'Non-loopback Host header rejected.' };
+      }
+    } catch (e) {
+      return { ok: false, status: 403, error: 'Malformed Host header rejected.' };
+    }
+  }
+
+  const fetchSite = (req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (fetchSite === 'cross-site') {
+    return { ok: false, status: 403, error: 'Cross-site request blocked by CSRF policy.' };
+  }
+
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      const parsedOrigin = new URL(origin);
+      const validProtocol = parsedOrigin.protocol === 'http:';
+      const validHost = isLoopbackHostname(parsedOrigin.hostname);
+      const portNum = parsedOrigin.port ? parseInt(parsedOrigin.port, 10) : 80;
+      const validPort = activePort ? portNum === activePort : (portNum === DEFAULT_PORT || portNum > 0);
+      if (!validProtocol || !validHost || !validPort) {
+        return { ok: false, status: 403, error: `Origin "${origin}" is not an authorized loopback origin.` };
+      }
+      return { ok: true, allowedOrigin: `${parsedOrigin.protocol}//${parsedOrigin.host}` };
+    } catch (e) {
+      return { ok: false, status: 403, error: 'Invalid Origin header.' };
+    }
+  }
+
+  return { ok: true, allowedOrigin: null };
+}
+
+function validateSnapshotSchema(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Snapshot payload must be a JSON object.' };
+  }
+  if (!parsed.lifeosDb || typeof parsed.lifeosDb !== 'object' || Array.isArray(parsed.lifeosDb)) {
+    return { ok: false, error: 'Snapshot payload missing valid lifeosDb object.' };
+  }
+  if (parsed.memories !== undefined && !Array.isArray(parsed.memories)) {
+    return { ok: false, error: 'Snapshot memories field must be an array.' };
+  }
+  if (parsed.connectors !== undefined && !Array.isArray(parsed.connectors)) {
+    return { ok: false, error: 'Snapshot connectors field must be an array.' };
+  }
+  if (parsed.chatHistory !== undefined && !Array.isArray(parsed.chatHistory)) {
+    return { ok: false, error: 'Snapshot chatHistory field must be an array.' };
+  }
+  if (parsed.updatedAt !== undefined && typeof parsed.updatedAt !== 'number' && typeof parsed.updatedAt !== 'string') {
+    return { ok: false, error: 'Snapshot updatedAt must be a timestamp.' };
+  }
+  return { ok: true };
+}
+
+function readJsonBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    let totalBytes = 0;
+    const chunks = [];
+    let aborted = false;
+
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        aborted = true;
+        reject(Object.assign(new Error(`Payload exceeds ${maxBytes} byte limit`), { status: 413 }));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (e) {
+        reject(Object.assign(new Error('Invalid JSON body'), { status: 400 }));
+      }
+    });
+    req.on('error', (err) => reject(Object.assign(err, { status: 400 })));
+  });
+}
+
+function rotateAndWriteBackup(dataDir, backupDir, dbFile) {
+  if (!fs.existsSync(dbFile)) return null;
+  fs.mkdirSync(backupDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupPath = path.join(backupDir, `tadashi-pc-db.${stamp}.json`);
+  const tmpBackup = `${backupPath}.tmp`;
+  fs.copyFileSync(dbFile, tmpBackup);
+  fs.renameSync(tmpBackup, backupPath);
+
+  const backups = fs.readdirSync(backupDir)
+    .filter(f => f.startsWith('tadashi-pc-db.') && f.endsWith('.json') && !f.endsWith('.pre-m0.json'))
+    .sort();
+  while (backups.length > MAX_BACKUPS) {
+    const oldest = backups.shift();
+    try { fs.unlinkSync(path.join(backupDir, oldest)); } catch (e) {}
+  }
+  return backupPath;
+}
+
+function createServerHandler(options = {}) {
+  const rootDir = options.rootDir || ROOT;
+  const dataDir = options.dataDir || path.join(rootDir, 'data');
+  const backupDir = options.backupDir || path.join(dataDir, 'backups');
+  const localDbFile = options.localDbFile || path.join(dataDir, 'tadashi-pc-db.json');
+  const localSessionToken = options.localSessionToken || crypto.randomBytes(32).toString('hex');
+  const getPort = typeof options.getPort === 'function' ? options.getPort : () => DEFAULT_PORT;
+
+  function hasValidLocalToken(req) {
+    const provided = String(req.headers['x-tadashi-local-token'] || '').trim();
+    if (!provided) return false;
+    const a = Buffer.from(provided);
+    const b = Buffer.from(localSessionToken);
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function applySecurityHeaders(res, allowedOrigin) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Tadashi-Local-Token');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Vary', 'Origin');
+    }
+  }
+
+  function sendJson(res, status, payload, allowedOrigin) {
+    applySecurityHeaders(res, allowedOrigin);
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store'
+    });
+    res.end(JSON.stringify(payload));
+  }
+
+  const handler = async (req, res) => {
+    const activePort = getPort();
+    const originCheck = validateLoopbackRequest(req, activePort);
+    if (!originCheck.ok) {
+      return sendJson(res, originCheck.status || 403, { ok: false, error: originCheck.error }, null);
+    }
+    const allowedOrigin = originCheck.allowedOrigin;
+
+    if (req.method === 'OPTIONS') {
+      applySecurityHeaders(res, allowedOrigin);
+      res.writeHead(204);
+      res.end();
       return;
     }
 
-    if (req.method === 'POST') {
-      let rawBody = '';
-      req.on('data', chunk => {
-        rawBody += chunk;
-        if (rawBody.length > 8 * 1024 * 1024) rawBody = '';
-      });
-      req.on('end', () => {
-        try {
-          const parsed = rawBody ? JSON.parse(rawBody) : null;
-          if (!parsed || typeof parsed !== 'object') {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: 'Invalid database snapshot payload' }));
-            return;
+    const parsedUrl = new URL(req.url, `http://${BIND_HOST}:${activePort || DEFAULT_PORT}`);
+    const pathname = decodeURIComponent(parsedUrl.pathname);
+
+    // Public read-only liveness check for Windows launcher
+    if (req.method === 'GET' && (pathname === '/health' || pathname === '/api/health')) {
+      return sendJson(res, 200, { status: 'ok', uptime: process.uptime(), host: BIND_HOST }, allowedOrigin);
+    }
+
+    // Legacy raw-key disclosure endpoint permanently disabled (P0 remediation)
+    if (pathname === '/api/config' || pathname === '/api/env-config') {
+      return sendJson(res, 410, {
+        ok: false,
+        keyExposed: false,
+        error: 'Raw API key disclosure has been removed. Use /api/local-session and /api/ai/gemini-proxy.'
+      }, allowedOrigin);
+    }
+
+    // Same-origin loopback session token bootstrap (never returns secret keys)
+    if (req.method === 'GET' && pathname === '/api/local-session') {
+      const hasServerGeminiKey = Boolean(readServerGeminiKey(rootDir));
+      return sendJson(res, 200, {
+        ok: true,
+        localToken: localSessionToken,
+        hasServerGeminiKey
+      }, allowedOrigin);
+    }
+
+    // Authenticated local API routes below
+    if (pathname.startsWith('/api/')) {
+      if (!hasValidLocalToken(req)) {
+        return sendJson(res, 401, { ok: false, error: 'Missing or invalid X-Tadashi-Local-Token.' }, allowedOrigin);
+      }
+    }
+
+    // Server-side authenticated Gemini proxy (keeps GEMINI_API_KEY out of browser JS)
+    if (req.method === 'POST' && pathname === '/api/ai/gemini-proxy') {
+      const geminiKey = readServerGeminiKey(rootDir);
+      if (!geminiKey) {
+        return sendJson(res, 503, { ok: false, error: 'Server GEMINI_API_KEY is not configured in .env.' }, allowedOrigin);
+      }
+      try {
+        const body = await readJsonBody(req, 2 * 1024 * 1024);
+        const cleanModel = String(body.model || 'gemini-flash-lite-latest').trim().replace(/^models\//, '');
+        if (!/^[a-zA-Z0-9._-]{2,64}$/.test(cleanModel)) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid Gemini model identifier.' }, allowedOrigin);
+        }
+        const upstreamBody = body.payload && typeof body.payload === 'object' ? body.payload : {};
+        const upstreamRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': geminiKey
+            },
+            body: JSON.stringify(upstreamBody)
           }
-          // Strip any accidental key/secret fields before writing to disk
+        );
+        const text = await upstreamRes.text();
+        let json;
+        try { json = JSON.parse(text); } catch (e) { json = { rawText: text }; }
+        return sendJson(res, upstreamRes.status, json, allowedOrigin);
+      } catch (err) {
+        return sendJson(res, err.status || 502, { ok: false, error: err.message || 'Gemini proxy failed.' }, allowedOrigin);
+      }
+    }
+
+    // Universal Connector env-secret discovery (returns key names ONLY, never values)
+    if (req.method === 'GET' && pathname === '/api/connectors/secrets') {
+      return sendJson(res, 200, { ok: true, secretEnvNames: listConfiguredConnectorSecrets() }, allowedOrigin);
+    }
+
+    // Universal Connector server-side proxy
+    if (req.method === 'POST' && pathname === '/api/connectors/fetch') {
+      try {
+        const body = await readJsonBody(req, 2 * 1024 * 1024);
+        const result = await proxyConnectorRequest(body);
+        return sendJson(res, result.ok ? 200 : (result.status || 400), result, allowedOrigin);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { ok: false, error: err.message || 'Invalid JSON body' }, allowedOrigin);
+      }
+    }
+
+    // Dedicated PC Database persistence (authenticated + schema validated + atomic backups)
+    if (pathname === '/api/local-db') {
+      if (req.method === 'GET') {
+        try {
+          if (!fs.existsSync(localDbFile)) {
+            return sendJson(res, 200, { ok: true, exists: false, snapshot: null }, allowedOrigin);
+          }
+          const raw = fs.readFileSync(localDbFile, 'utf8');
+          const snapshot = JSON.parse(raw);
+          return sendJson(res, 200, { ok: true, exists: true, snapshot }, allowedOrigin);
+        } catch (err) {
+          return sendJson(res, 500, { ok: false, error: err.message }, allowedOrigin);
+        }
+      }
+
+      if (req.method === 'POST') {
+        try {
+          const parsed = await readJsonBody(req, MAX_LOCAL_DB_BYTES);
+          const schemaCheck = validateSnapshotSchema(parsed);
+          if (!schemaCheck.ok) {
+            return sendJson(res, 400, { ok: false, error: schemaCheck.error }, allowedOrigin);
+          }
+
           delete parsed.apiKeys;
           delete parsed.secrets;
-          if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-          const tmpFile = LOCAL_DB_FILE + '.tmp';
-          fs.writeFileSync(tmpFile, JSON.stringify(parsed, null, 2), 'utf8');
-          fs.renameSync(tmpFile, LOCAL_DB_FILE);
-          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify({ ok: true, savedAt: parsed.updatedAt || new Date().toISOString() }));
+          delete parsed.geminiKey;
+          delete parsed.openaiKey;
+          delete parsed.claudeKey;
+          delete parsed.openrouterKey;
+
+          fs.mkdirSync(dataDir, { recursive: true });
+          rotateAndWriteBackup(dataDir, backupDir, localDbFile);
+
+          const tmpFile = `${localDbFile}.tmp`;
+          fs.writeFileSync(tmpFile, JSON.stringify(parsed, null, 2), { encoding: 'utf8', mode: 0o600 });
+          fs.renameSync(tmpFile, localDbFile);
+          return sendJson(res, 200, { ok: true, savedAt: parsed.updatedAt || new Date().toISOString() }, allowedOrigin);
         } catch (err) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: err.message }));
+          return sendJson(res, err.status || 500, { ok: false, error: err.message }, allowedOrigin);
         }
-      });
-      return;
-    }
-  }
-
-  // Universal Connector server-side proxy (keeps TADASHI_CONN_* tokens out of browser)
-  if (req.method === 'POST' && req.url === '/api/connectors/fetch') {
-    let rawBody = '';
-    req.on('data', chunk => {
-      rawBody += chunk;
-      if (rawBody.length > 2 * 1024 * 1024) rawBody = '';
-    });
-    req.on('end', async () => {
-      try {
-        const body = rawBody ? JSON.parse(rawBody) : {};
-        const result = await proxyConnectorRequest(body);
-        res.writeHead(result.ok ? 200 : (result.status || 400), { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(result));
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err.message || 'Invalid JSON body' }));
       }
-    });
-    return;
-  }
 
-  const parsedUrl = new URL(req.url, `http://127.0.0.1:${PORT}`);
-  let pathname = decodeURIComponent(parsedUrl.pathname);
-  if (pathname === '/') pathname = '/index.html';
+      return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' }, allowedOrigin);
+    }
 
-  const filePath = path.normalize(path.join(ROOT, pathname));
-
-  // Security: prevent path traversal outside root
-  if (!filePath.startsWith(ROOT)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' });
-    res.end('403 Forbidden');
-    return;
-  }
-
-  fs.stat(filePath, (err, stats) => {
-    if (err || !stats.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain' });
-      res.end('404 Not Found');
+    // Static file serving
+    let fileReqPath = pathname === '/' ? '/index.html' : pathname;
+    const filePath = path.normalize(path.join(rootDir, fileReqPath));
+    const resolvedRoot = path.resolve(rootDir);
+    if (filePath !== resolvedRoot && !filePath.startsWith(resolvedRoot + path.sep)) {
+      applySecurityHeaders(res, allowedOrigin);
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('403 Forbidden');
       return;
     }
 
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    fs.stat(filePath, (err, stats) => {
+      if (err || !stats.isFile()) {
+        applySecurityHeaders(res, allowedOrigin);
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('404 Not Found');
+        return;
+      }
 
-    const isHtmlOrJs = ext === '.html' || ext === '.js';
-    res.writeHead(200, {
-      'Content-Type': contentType,
-      'Content-Length': stats.size,
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': isHtmlOrJs ? 'no-cache, no-store, must-revalidate' : 'public, max-age=3600',
-      'Pragma': 'no-cache',
-      'Expires': '0'
+      const ext = path.extname(filePath).toLowerCase();
+      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+      const isHtmlOrJs = ext === '.html' || ext === '.js';
+
+      applySecurityHeaders(res, allowedOrigin);
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': stats.size,
+        'Cache-Control': isHtmlOrJs ? 'no-cache, no-store, must-revalidate' : 'public, max-age=3600',
+        'Pragma': 'no-cache',
+        'Expires': '0'
+      });
+
+      fs.createReadStream(filePath).pipe(res);
     });
+  };
 
-    const stream = fs.createReadStream(filePath);
-    stream.pipe(res);
+  return { handler, localSessionToken };
+}
+
+function startStaticServer(port = DEFAULT_PORT, options = {}) {
+  let activePort = port;
+  const { handler, localSessionToken } = createServerHandler({
+    ...options,
+    getPort: () => activePort
   });
-});
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`TADASHI Static Server listening on http://127.0.0.1:${PORT}`);
-});
+  const server = http.createServer(handler);
+  return new Promise((resolve, reject) => {
+    server.listen(port, BIND_HOST, () => {
+      const addr = server.address();
+      activePort = addr && typeof addr === 'object' ? addr.port : port;
+      if (!options.quiet) {
+        console.log(`TADASHI Static Server listening strictly on http://${BIND_HOST}:${activePort}`);
+      }
+      resolve({ server, port: activePort, host: BIND_HOST, localSessionToken });
+    });
+    server.on('error', reject);
+  });
+}
+
+if (require.main === module) {
+  const port = parseInt(process.env.PORT || String(DEFAULT_PORT), 10);
+  startStaticServer(port).catch((err) => {
+    console.error('Failed to start TADASHI Static Server:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  BIND_HOST,
+  DEFAULT_PORT,
+  createServerHandler,
+  startStaticServer,
+  validateLoopbackRequest,
+  validateSnapshotSchema
+};

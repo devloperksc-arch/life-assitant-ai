@@ -7,9 +7,89 @@
 
 const fs = require('fs');
 const path = require('path');
+const dns = require('dns').promises;
+const net = require('net');
 
 const ALLOWED_SECRET_ENV_RE = /^TADASHI_CONN_[A-Z0-9_]{2,48}$/;
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
+
+function isPrivateOrReservedIp(ip) {
+  if (!ip || typeof ip !== 'string') return true;
+  let clean = ip.trim().toLowerCase();
+  if (clean.startsWith('::ffff:')) {
+    clean = clean.slice(7);
+  }
+  const version = net.isIP(clean);
+  if (version === 4) {
+    const parts = clean.split('.').map(n => parseInt(n, 10));
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale
+    if (a >= 224) return true;
+    return false;
+  }
+  if (version === 6) {
+    if (clean === '::' || clean === '::1') return true;
+    if (clean.startsWith('fc') || clean.startsWith('fd')) return true; // ULA
+    if (clean.startsWith('fe80')) return true; // Link-local
+    if (clean.startsWith('ff')) return true; // Multicast
+    return false;
+  }
+  return true;
+}
+
+async function validateResolvedTarget(rawUrl, options = {}) {
+  const baseCheck = validateTargetUrl(rawUrl);
+  if (!baseCheck.ok) return baseCheck;
+
+  const parsed = new URL(baseCheck.url);
+  const host = parsed.hostname.toLowerCase();
+
+  // Optional configured hostname allowlist (comma-separated in env or options)
+  const allowlistRaw = options.allowedHosts || process.env.TADASHI_CONN_ALLOWED_HOSTS || '';
+  const allowedHosts = String(allowlistRaw)
+    .split(',')
+    .map(h => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (allowedHosts.length > 0 && !allowedHosts.includes(host)) {
+    return { ok: false, error: `Host "${host}" is not on TADASHI_CONN_ALLOWED_HOSTS allowlist.` };
+  }
+
+  const isLoopbackHost = host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+  if (isLoopbackHost && options.allowLoopback !== true) {
+    return { ok: false, error: 'Loopback targets require explicit local opt-in and cannot be proxied by default.' };
+  }
+
+  if (net.isIP(host.replace(/^\[|\]$/g, ''))) {
+    const ipClean = host.replace(/^\[|\]$/g, '');
+    if (!isLoopbackHost && isPrivateOrReservedIp(ipClean)) {
+      return { ok: false, error: 'Private or reserved IP destinations are blocked by SSRF policy.' };
+    }
+    return { ok: true, url: baseCheck.url };
+  }
+
+  if (!isLoopbackHost) {
+    try {
+      const records = await dns.lookup(host, { all: true });
+      if (!records || records.length === 0) {
+        return { ok: false, error: `DNS resolution failed for "${host}".` };
+      }
+      for (const rec of records) {
+        if (isPrivateOrReservedIp(rec.address)) {
+          return { ok: false, error: `DNS resolved "${host}" to blocked private/reserved address.` };
+        }
+      }
+    } catch (e) {
+      return { ok: false, error: `DNS lookup failed for "${host}": ${e.message}` };
+    }
+  }
+
+  return { ok: true, url: baseCheck.url };
+}
 
 function validateTargetUrl(rawUrl) {
   let parsed;
@@ -80,7 +160,10 @@ function listConfiguredConnectorSecrets() {
 }
 
 async function proxyConnectorRequest(options = {}) {
-  const urlCheck = validateTargetUrl(options.url);
+  const urlCheck = await validateResolvedTarget(options.url, {
+    allowLoopback: options.allowLoopback === true,
+    allowedHosts: options.allowedHosts
+  });
   if (!urlCheck.ok) {
     return { ok: false, status: 400, error: urlCheck.error };
   }
@@ -126,6 +209,7 @@ async function proxyConnectorRequest(options = {}) {
     const fetchOpts = {
       method,
       headers,
+      redirect: 'manual',
       signal: controller.signal
     };
     if (method === 'POST' && options.body !== undefined) {
@@ -135,6 +219,14 @@ async function proxyConnectorRequest(options = {}) {
 
     const res = await fetch(urlCheck.url, fetchOpts);
     clearTimeout(timer);
+
+    if (res.status >= 300 && res.status < 400) {
+      return {
+        ok: false,
+        status: 400,
+        error: `HTTP redirects (${res.status}) are blocked by connector SSRF policy.`
+      };
+    }
 
     const contentType = res.headers.get('content-type') || 'text/plain';
     const rawText = await res.text();
@@ -168,6 +260,8 @@ async function proxyConnectorRequest(options = {}) {
 
 module.exports = {
   validateTargetUrl,
+  validateResolvedTarget,
+  isPrivateOrReservedIp,
   readEnvSecret,
   listConfiguredConnectorSecrets,
   proxyConnectorRequest

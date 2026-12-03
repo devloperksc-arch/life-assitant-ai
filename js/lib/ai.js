@@ -157,8 +157,9 @@ const AI = {
   },
 
   hasKey(providerId) {
+    if (providerId === 'gemini') return !!this.getKey('gemini') || Boolean(this._serverGeminiAvailable);
     if (providerId) return !!this.getKey(providerId);
-    return this.getConfiguredProviders().length > 0;
+    return this.getConfiguredProviders().length > 0 || Boolean(this._serverGeminiAvailable);
   },
 
   getModel(providerId) {
@@ -892,15 +893,27 @@ PERSONALITY & RULES:
     const timeoutId = controller ? setTimeout(() => controller.abort(), 30000) : null;
     let res;
     try {
-      res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
-        {
+      if (!key && this._serverGeminiAvailable && this._localToken) {
+        res = await fetch('/api/ai/gemini-proxy', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify(body),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Tadashi-Local-Token': this._localToken
+          },
+          body: JSON.stringify({ model: cleanModel, payload: body }),
           signal: controller ? controller.signal : undefined
-        }
-      );
+        });
+      } else {
+        res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify(body),
+            signal: controller ? controller.signal : undefined
+          }
+        );
+      }
     } catch (err) {
       if (err.name === 'AbortError') {
         throw new Error('Gemini request timed out after 30 seconds.');
@@ -1122,7 +1135,7 @@ PERSONALITY & RULES:
     }
 
     const key = this.getKey();
-    if (!key) throw new Error('No API key configured. Provide a Gemini Key, or configure OmniRoute / FreeLLMAPI in Settings.');
+    if (!key && !this._serverGeminiAvailable) throw new Error('No API key configured. Provide a Gemini Key, or configure OmniRoute / FreeLLMAPI in Settings.');
     const model = this.getModel();
 
     // Build conversation turns
@@ -1303,7 +1316,11 @@ PERSONALITY & RULES:
       activeKey = this.getKey(activeProvider);
     }
 
-    if (!activeKey && this.getConfiguredProviders().length === 0) {
+    if (!activeKey && activeProvider === 'gemini' && this._serverGeminiAvailable) {
+      activeKey = '__server_proxy__';
+    }
+
+    if (!activeKey && this.getConfiguredProviders().length === 0 && !this._serverGeminiAvailable) {
       const lower = (message || '').trim().toLowerCase();
       if (/^(hi|hello|hey|greetings|hola|howdy|sup|good (morning|afternoon|evening))\b/i.test(lower)) {
         return "Ready, **Master**. I'm **TADASHI**, your tactical LifeOS assistant across all 23 domains.\n\nConnect an API key via the **Change API Key** button (or paste it right into chat) to unlock full reasoning.";
@@ -1426,14 +1443,15 @@ PERSONALITY & RULES:
   },
 
   async syncEnvironmentConfig() {
-    if (this.getKey('gemini')) return;
     if (typeof fetch === 'undefined') return;
+    if (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:') return;
     try {
-      const res = await fetch('/api/config');
+      const res = await fetch('/api/local-session', { cache: 'no-store' });
       if (res && res.ok) {
         const data = await res.json();
-        if (data && data.geminiKey && !this.getKey('gemini')) {
-          this.setKey(data.geminiKey, 'gemini');
+        if (data && data.ok) {
+          this._localToken = data.localToken || '';
+          this._serverGeminiAvailable = Boolean(data.hasServerGeminiKey);
         }
       }
     } catch(e) {}

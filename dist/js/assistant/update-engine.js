@@ -9,6 +9,7 @@
 
   const STORAGE_PATCHES_KEY = 'tadashi_live_patches';
   const STORAGE_BACKUP_KEY = 'tadashi_pre_update_backup';
+  const STORAGE_UPDATE_URL_KEY = 'tadashi_update_feed_url';
 
   const ALLOWED_DIRECTORIES = ['js/', 'css/', 'assets/', 'src/', 'docs/'];
   const ALLOWED_ROOT_FILES = ['index.html', 'manifest.json', 'sw.js', 'package.json', 'vercel.json'];
@@ -146,21 +147,24 @@
       if (typeof window.caches !== 'undefined') {
         try {
           const cacheKeys = await window.caches.keys();
-          const activeCacheName = cacheKeys[0] || 'tadashi-cache-v1';
-          const cache = await window.caches.open(activeCacheName);
+          const targetCaches = cacheKeys.length > 0 ? cacheKeys : ['tadashi-shell-__BUILD_ID__'];
 
-          for (const file of validation.files) {
-            const mime = file.path.endsWith('.css') ? 'text/css'
-                       : file.path.endsWith('.js') ? 'application/javascript'
-                       : file.path.endsWith('.json') ? 'application/json'
-                       : 'text/html';
-            
-            const response = new Response(file.content, {
-              status: 200,
-              headers: { 'Content-Type': mime, 'X-Tadashi-Live-Patch': validation.version }
-            });
-            await cache.put(`/${file.path}`, response);
-            console.log(`[UpdateEngine] Cached updated asset in Service Worker: /${file.path}`);
+          for (const cacheName of targetCaches) {
+            const cache = await window.caches.open(cacheName);
+            for (const file of validation.files) {
+              const mime = file.path.endsWith('.css') ? 'text/css; charset=utf-8'
+                         : file.path.endsWith('.js') ? 'application/javascript; charset=utf-8'
+                         : file.path.endsWith('.json') ? 'application/json; charset=utf-8'
+                         : 'text/html; charset=utf-8';
+
+              const headers = { 'Content-Type': mime, 'X-Tadashi-Live-Patch': validation.version };
+              await cache.put(`/${file.path}`, new Response(file.content, { status: 200, headers }));
+              if (typeof window.location !== 'undefined' && window.location.href && !window.location.href.startsWith('file:')) {
+                const resolvedUrl = new URL('./' + file.path, window.location.href).href;
+                await cache.put(resolvedUrl, new Response(file.content, { status: 200, headers }));
+              }
+              console.log(`[UpdateEngine] Cached updated asset in ${cacheName}: /${file.path}`);
+            }
           }
         } catch (cacheErr) {
           console.warn('[UpdateEngine] CacheStorage update skipped:', cacheErr.message);
@@ -198,6 +202,7 @@
           path: file.path,
           version: validation.version,
           sizeBytes: file.sizeBytes,
+          content: file.content,
           appliedAt: new Date().toISOString()
         });
       }
@@ -217,11 +222,17 @@
         }
       }
 
-      // 5. Persist applied patches metadata in localStorage
-      const allPatches = this.getActivePatches().concat(appliedPatches);
+      // 5. Persist applied patches metadata (and content when quota allows) in localStorage
+      const existingPatches = this.getActivePatches().filter(p => !appliedPatches.some(np => np.path === p.path));
+      const allPatches = existingPatches.concat(appliedPatches);
       try {
         localStorage.setItem(STORAGE_PATCHES_KEY, JSON.stringify(allPatches));
-      } catch (e) {}
+      } catch (e) {
+        try {
+          const compact = allPatches.map(({ path, version, sizeBytes, appliedAt }) => ({ path, version, sizeBytes, appliedAt }));
+          localStorage.setItem(STORAGE_PATCHES_KEY, JSON.stringify(compact));
+        } catch (e2) {}
+      }
 
       // 6. Record update history entry in DB
       if (typeof window.DB !== 'undefined' && window.DB.updates && typeof window.DB.updates.recordUpdate === 'function') {
@@ -278,9 +289,10 @@
         window.DB.importState(backup.dbState);
       }
 
-      // 2. Remove live injected style tags
+      // 2. Remove live injected style tags and cached live patches
       const patchStyles = document.querySelectorAll('style[id^="tadashi-live-patch-"]');
       patchStyles.forEach(s => s.remove());
+      await this.clearPatchCaches();
 
       // 3. Revert active patches registry
       try {
@@ -311,10 +323,12 @@
       const patches = this.getActivePatches();
       if (!patches || patches.length === 0) return;
 
+      const hasActiveSw = typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.controller;
       console.log(`[UpdateEngine] Rehydrating ${patches.length} active live patch(es)...`);
-      // Re-inject any saved patches
+      // Re-inject saved CSS patches, and JS patches if SW didn't already serve them
       for (const p of patches) {
-        if (p.content && p.path.endsWith('.css')) {
+        if (!p.content) continue;
+        if (p.path.endsWith('.css')) {
           const styleId = `tadashi-live-patch-${p.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
           if (!document.getElementById(styleId)) {
             const styleEl = document.createElement('style');
@@ -322,8 +336,57 @@
             styleEl.textContent = p.content;
             document.head.appendChild(styleEl);
           }
+        } else if (p.path.endsWith('.js') && !hasActiveSw) {
+          try {
+            new Function(p.content).call(window);
+          } catch (err) {
+            console.warn(`[UpdateEngine] Could not rehydrate ${p.path}:`, err.message);
+          }
         }
       }
+    },
+
+    async clearPatchCaches() {
+      if (typeof window.caches === 'undefined') return;
+      try {
+        const cacheKeys = await window.caches.keys();
+        for (const name of cacheKeys) {
+          const cache = await window.caches.open(name);
+          const reqs = await cache.keys();
+          for (const req of reqs) {
+            const res = await cache.match(req);
+            if (res && res.headers && res.headers.get('X-Tadashi-Live-Patch')) {
+              await cache.delete(req);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[UpdateEngine] clearPatchCaches warning:', e.message);
+      }
+    },
+
+    getUpdateFeedUrl() {
+      try {
+        return localStorage.getItem(STORAGE_UPDATE_URL_KEY) || '';
+      } catch (e) {
+        return '';
+      }
+    },
+
+    setUpdateFeedUrl(url) {
+      try {
+        localStorage.setItem(STORAGE_UPDATE_URL_KEY, String(url || '').trim());
+      } catch (e) {}
+    },
+
+    async fetchManifest(url) {
+      const target = String(url || '').trim();
+      if (!target) throw new Error('Please enter an update-manifest.json URL.');
+      this.setUpdateFeedUrl(target);
+      const res = await fetch(target, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${target}`);
+      const manifest = await res.json();
+      return manifest;
     },
 
     // ============================================================

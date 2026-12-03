@@ -18,12 +18,31 @@
   let _dbPromise = null;
   let _syncTimer = null;
   let _isBuildingSnapshot = false;
+  let _localTokenCache = '';
   let _status = {
     indexedDbReady: false,
     diskDbReady: false,
     lastSavedAt: null,
     lastRestoredFrom: null
   };
+
+  async function _getLocalToken() {
+    if (_localTokenCache) return _localTokenCache;
+    if (typeof fetch !== 'function' || !window.location || window.location.protocol === 'file:') {
+      return '';
+    }
+    try {
+      const res = await fetch('/api/local-session', { cache: 'no-store' });
+      if (res && res.ok) {
+        const data = await res.json();
+        if (data && data.localToken) {
+          _localTokenCache = String(data.localToken);
+          return _localTokenCache;
+        }
+      }
+    } catch (e) {}
+    return '';
+  }
 
   function _openIdb() {
     if (_dbPromise) return _dbPromise;
@@ -112,9 +131,12 @@
       return false;
     }
     try {
+      const token = await _getLocalToken();
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers['X-Tadashi-Local-Token'] = token;
       const res = await fetch('/api/local-db', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(snapshot),
         keepalive: true
       });
@@ -131,7 +153,10 @@
       return null;
     }
     try {
-      const res = await fetch('/api/local-db', { cache: 'no-store' });
+      const token = await _getLocalToken();
+      const headers = {};
+      if (token) headers['X-Tadashi-Local-Token'] = token;
+      const res = await fetch('/api/local-db', { cache: 'no-store', headers });
       if (!res || !res.ok) return null;
       const data = await res.json();
       if (data && data.ok) {

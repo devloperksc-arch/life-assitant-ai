@@ -24,25 +24,25 @@
   const DOMAINS_REGISTRY = [
     { id: 'home', num: '01', name: 'Home Dashboard', cat: 'core', icon: 'dashboard', emoji: '🏠', tag: 'Active Overview', color: '#00d4ff' },
     { id: 'tadashi', num: '02', name: 'TADASHI AI & Voice', cat: 'core', icon: 'neurology', emoji: '🧠', tag: 'Gemini Online', color: '#00d4ff' },
-    { id: 'calendar', num: '03', name: 'Schedule & Calendar', cat: 'core', icon: 'calendar_today', emoji: '📅', tag: '4 Events Today', color: '#00d4ff' },
-    { id: 'tasks', num: '04', name: 'Tasks & Projects', cat: 'core', icon: 'check_circle', emoji: '✅', tag: '3 Urgent Pending', color: '#00d4ff' },
-    { id: 'goals', num: '05', name: 'Goals & OKRs', cat: 'core', icon: 'flag', emoji: '🎯', tag: '3 Goals Active', color: '#00d4ff' },
-    { id: 'study', num: '06', name: 'Study & Learning', cat: 'core', icon: 'school', emoji: '📚', tag: 'Exam in 6d', color: '#00d4ff' },
-    { id: 'fitness', num: '07', name: 'Heavy · Fitness & Workout', cat: 'vitality', icon: 'fitness_center', emoji: '🏋️‍♂️', tag: 'HEAVY WORKOUT TRACKER', color: '#00d4ff' },
-    { id: 'nutrition', num: '08', name: 'Nutrition & Diet', cat: 'vitality', icon: 'restaurant', emoji: '🥗', tag: '1,840 kcal', color: '#6af7ba' },
-    { id: 'finance', num: '09', name: 'Finance & Wealth', cat: 'vitality', icon: 'payments', emoji: '💰', tag: '₹36.8k spend', color: '#6af7ba' },
-    { id: 'wellbeing', num: '10', name: 'Wellbeing & Mood', cat: 'vitality', icon: 'self_improvement', emoji: '🧘', tag: 'Optimal (4/5)', color: '#6af7ba' },
-    { id: 'shopping', num: '11', name: 'Shopping & Inventory', cat: 'living', icon: 'shopping_bag', emoji: '🛒', tag: '3 Items Pending', color: '#f59e0b' },
-    { id: 'relationships', num: '12', name: 'Relationships', cat: 'living', icon: 'group', emoji: '👥', tag: 'Mom Bday 23:15', color: '#f59e0b' },
-    { id: 'home-module', num: '13', name: 'Home Care', cat: 'living', icon: 'cottage', emoji: '🏡', tag: 'Clean & Organised', color: '#d0bcff' },
-    { id: 'vehicle', num: '14', name: 'Vehicle Care', cat: 'living', icon: 'two_wheeler', emoji: '🏍️', tag: 'Fuel 72%', color: '#d0bcff' },
-    { id: 'travel', num: '15', name: 'Travel & Trips', cat: 'living', icon: 'flight', emoji: '✈️', tag: 'Goa (October)', color: '#d0bcff' },
-    { id: 'entertainment', num: '16', name: 'Entertainment', cat: 'living', icon: 'theater_comedy', emoji: '🎭', tag: '3 In-Progress', color: '#d0bcff' },
-    { id: 'documents', num: '17', name: 'Document Vault', cat: 'systems', icon: 'folder_shared', emoji: '📁', tag: 'Encrypted Vault', color: '#00d4ff' },
-    { id: 'knowledge', num: '18', name: 'Knowledge Base', cat: 'systems', icon: 'lightbulb', emoji: '💡', tag: '1,420 Notes', color: '#d0bcff' },
-    { id: 'routines', num: '19', name: 'Routines & Habits', cat: 'systems', icon: 'bedtime', emoji: '🌅', tag: 'Streak 12d', color: '#6af7ba' },
-    { id: 'digital-life', num: '20', name: 'Digital Life', cat: 'systems', icon: 'laptop', emoji: '💻', tag: '5 Subs Active', color: '#a8e8ff' },
-    { id: 'analytics', num: '21', name: 'System Analytics', cat: 'systems', icon: 'query_stats', emoji: '📊', tag: 'LifeScore 84', color: '#00d4ff' },
+    { id: 'calendar', num: '03', name: 'Schedule & Calendar', cat: 'core', icon: 'calendar_today', emoji: '📅', tag: 'Medicaps Routine', color: '#00d4ff' },
+    { id: 'tasks', num: '04', name: 'Tasks & Projects', cat: 'core', icon: 'check_circle', emoji: '✅', tag: 'Remaining Tasks', color: '#00d4ff' },
+    { id: 'goals', num: '05', name: 'Goals & OKRs', cat: 'core', icon: 'flag', emoji: '🎯', tag: 'Goals & Milestones', color: '#00d4ff' },
+    { id: 'study', num: '06', name: 'Study & Learning', cat: 'core', icon: 'school', emoji: '📚', tag: 'BTech CSE · Sem', color: '#00d4ff' },
+    { id: 'fitness', num: '07', name: 'Heavy · Fitness & Workout', cat: 'vitality', icon: 'fitness_center', emoji: '🏋️‍♂️', tag: '6-Day Split', color: '#00d4ff' },
+    { id: 'nutrition', num: '08', name: 'Nutrition & Diet', cat: 'vitality', icon: 'restaurant', emoji: '🥗', tag: 'Meal & Hydration', color: '#6af7ba' },
+    { id: 'finance', num: '09', name: 'Finance & Wealth', cat: 'vitality', icon: 'payments', emoji: '💰', tag: '₹6k Allowance', color: '#6af7ba' },
+    { id: 'wellbeing', num: '10', name: 'Wellbeing & Mood', cat: 'vitality', icon: 'self_improvement', emoji: '🧘', tag: 'Sleep 05:00/23:00', color: '#6af7ba' },
+    { id: 'shopping', num: '11', name: 'Shopping & Inventory', cat: 'living', icon: 'shopping_bag', emoji: '🛒', tag: 'AI Buy-List', color: '#f59e0b' },
+    { id: 'relationships', num: '12', name: 'Relationships', cat: 'living', icon: 'group', emoji: '👥', tag: 'Birthdays & Family', color: '#f59e0b' },
+    { id: 'home-module', num: '13', name: 'Home Care', cat: 'living', icon: 'cottage', emoji: '🏡', tag: 'Room & Chores', color: '#d0bcff' },
+    { id: 'vehicle', num: '14', name: 'Vehicle Care', cat: 'living', icon: 'two_wheeler', emoji: '🏍️', tag: 'Classic 350 · 9.3k km', color: '#d0bcff' },
+    { id: 'travel', num: '15', name: 'Travel & Trips', cat: 'living', icon: 'flight', emoji: '✈️', tag: '₹1k/mo Trip Fund', color: '#d0bcff' },
+    { id: 'entertainment', num: '16', name: 'Entertainment', cat: 'living', icon: 'theater_comedy', emoji: '🎭', tag: 'Atomic Habits & Football', color: '#d0bcff' },
+    { id: 'documents', num: '17', name: 'Document Vault', cat: 'systems', icon: 'folder_shared', emoji: '📁', tag: 'Empty Vault', color: '#00d4ff' },
+    { id: 'knowledge', num: '18', name: 'Knowledge Base', cat: 'systems', icon: 'lightbulb', emoji: '💡', tag: 'Exam Study Hub', color: '#d0bcff' },
+    { id: 'routines', num: '19', name: 'Routines & Habits', cat: 'systems', icon: 'bedtime', emoji: '🌅', tag: '05:00 / 23:00 Target', color: '#6af7ba' },
+    { id: 'digital-life', num: '20', name: 'Digital Life', cat: 'systems', icon: 'laptop', emoji: '💻', tag: 'App Connectors', color: '#a8e8ff' },
+    { id: 'analytics', num: '21', name: 'System Analytics', cat: 'systems', icon: 'query_stats', emoji: '📊', tag: 'Live Telemetry', color: '#00d4ff' },
     { id: 'settings', num: '22', name: 'Settings & Voice', cat: 'systems', icon: 'settings', emoji: '⚙️', tag: 'Gemini Active', color: '#00d4ff' },
     { id: 'updates', num: '23', name: 'Update Center', cat: 'systems', icon: 'system_update', emoji: '🔄', tag: 'Live Patching', color: '#00d4ff' }
   ];
@@ -1839,19 +1839,19 @@
           <div class="flex items-center gap-2.5 flex-wrap">
             <div class="px-3.5 py-2 rounded-xl bg-surface-container-lowest/80 border border-amber-400/25 text-xs font-mono">
               <span class="text-outline text-[10px] uppercase block">Streak</span>
-              <span class="font-bold text-amber-400 text-sm">5 Days 🔥</span>
+              <span class="font-bold text-amber-400 text-sm">${Number(s.fitness?.currentStreak) || 0} Days 🔥</span>
             </div>
             <div class="px-3.5 py-2 rounded-xl bg-surface-container-lowest/80 border border-tertiary/25 text-xs font-mono">
               <span class="text-outline text-[10px] uppercase block">This Week</span>
-              <span class="font-bold text-tertiary text-sm">4 / 5 Done</span>
+              <span class="font-bold text-tertiary text-sm">${Number(s.fitness?.weekDone) || 0} / ${Number(s.fitness?.weeklyGoal) || 6} Done</span>
             </div>
             <div class="px-3.5 py-2 rounded-xl bg-surface-container-lowest/80 border border-primary-container/25 text-xs font-mono">
-              <span class="text-outline text-[10px] uppercase block">Week Volume</span>
-              <span class="font-bold text-primary-container text-sm">48,250 kg</span>
+              <span class="text-outline text-[10px] uppercase block">Session Volume</span>
+              <span class="font-bold text-primary-container text-sm">${liveVolume.toLocaleString('en-IN')} kg</span>
             </div>
             <div class="px-3.5 py-2 rounded-xl bg-surface-container-lowest/80 border border-secondary/25 text-xs font-mono">
               <span class="text-outline text-[10px] uppercase block">Bodyweight</span>
-              <span class="font-bold text-secondary text-sm">74.2 kg</span>
+              <span class="font-bold text-secondary text-sm">${Number(s.fitness?.measurements?.weight) || 68} kg</span>
             </div>
           </div>
         </div>
@@ -3433,54 +3433,379 @@
     `;
   }
 
-  // --- 20. DIGITAL LIFE ---
+  // --- 20. DIGITAL LIFE & UNIVERSAL APP CONNECTORS ---
   function renderDigitalLifeDomain(s) {
-    const subs = [
-      { name: 'GitHub Copilot Pro', cost: 850, date: 'Renews 5th' },
-      { name: 'Spotify Premium Family', cost: 179, date: 'Renews 12th' },
-      { name: 'Google One 200GB Storage', cost: 210, date: 'Renews 18th' },
-      { name: 'Netflix 4K Tier', cost: 649, date: 'Renews 28th' }
-    ];
+    const subs = (s.digitalLife && Array.isArray(s.digitalLife.subscriptions)) ? s.digitalLife.subscriptions : [];
+    const totalSubsCost = subs.filter(x => x.status !== 'paused' && x.status !== 'cancelled').reduce((acc, x) => acc + (Number(x.amount ?? x.cost) || 0), 0);
+
+    const ce = (typeof window !== 'undefined' && window.ConnectorEngine) ? window.ConnectorEngine : null;
+    const connectors = ce ? ce.listConnectors() : [];
+    const presets = ce ? Object.values(ce.PRESETS) : [];
 
     return `
+      <!-- UNIVERSAL APP CONNECTORS HUB -->
+      <div class="glass-surface p-5 sm:p-6 rounded-2xl border border-primary-container/30 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-outline-variant/15">
+          <div>
+            <h4 class="text-base font-bold text-white flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary-container text-[20px]">cable</span>
+              Universal App Connectors
+              <span class="text-[11px] px-2 py-0.5 rounded-full font-mono bg-primary-container/20 text-primary-container border border-primary-container/30">
+                ${connectors.length} Connected
+              </span>
+            </h4>
+            <p class="text-xs text-outline font-mono mt-1">
+              Connect Gmail, Calendar, GitHub, Notion, Discord/Telegram webhooks, RSS/ICS, or any REST JSON API so TADASHI AI can read &amp; sync your daily data.
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0 flex-wrap">
+            <button type="button" onclick="window.syncAllConnectorsNow()" class="px-3.5 py-2 rounded-xl bg-primary-container text-surface-container-lowest font-mono text-xs font-bold hover:bg-surface-tint transition-all flex items-center gap-1.5 cyan-glow active:scale-95">
+              <span class="material-symbols-outlined text-[16px]">sync</span>
+              Sync All Apps
+            </button>
+            <button type="button" onclick="var el=document.getElementById('gmail-bridge-box'); if(el) el.classList.toggle('hidden');" class="px-3.5 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-white font-mono text-xs border border-outline-variant/25 transition-all flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px] text-rose-400">mail</span>
+              Gmail Setup Script
+            </button>
+          </div>
+        </div>
+
+        <!-- Copyable Gmail Apps Script Bridge Guide -->
+        <div id="gmail-bridge-box" class="hidden p-4 rounded-xl bg-surface-container-lowest border border-rose-500/30 space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <p class="text-xs font-bold text-white font-mono">2-Minute Gmail Connector (Google Apps Script — No Cloud Console Needed)</p>
+              <p class="text-[11px] text-outline font-mono mt-0.5">1. Open script.google.com → New Project → paste below → Deploy as Web App (Execute as: Me, Access: Anyone) → paste the Web App URL below.</p>
+            </div>
+            <button type="button" onclick="window.copyGmailBridgeScript()" class="px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 font-mono text-xs font-bold hover:bg-rose-500/30 transition-all">
+              Copy Apps Script
+            </button>
+          </div>
+          <pre class="p-3 rounded-lg bg-black/50 border border-outline-variant/20 text-[11px] font-mono text-on-surface/90 overflow-x-auto max-h-44">${ce ? Utils.escapeHtml(ce.getAppsScriptTemplate()) : ''}</pre>
+        </div>
+
+        <!-- Quick Presets -->
+        <div class="space-y-2">
+          <span class="text-[11px] font-mono uppercase tracking-wider text-outline block">Quick-Fill App Preset:</span>
+          <div class="flex flex-wrap gap-2">
+            ${presets.map(p => `
+              <button type="button" onclick="window.applyConnectorPreset('${Utils.escapeHtml(p.id)}')" class="px-3 py-1.5 rounded-xl bg-surface-container-lowest hover:bg-primary-container/15 border border-outline-variant/25 hover:border-primary-container/40 text-xs font-mono text-white flex items-center gap-1.5 transition-all">
+                <span class="material-symbols-outlined text-[15px]" style="color:${Utils.escapeHtml(p.color)}">${Utils.escapeHtml(p.icon)}</span>
+                <span>${Utils.escapeHtml(p.label)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Add Connector Form -->
+        <div class="p-4 rounded-xl bg-surface-container-lowest/70 border border-outline-variant/20 space-y-3">
+          <p id="conn-preset-hint" class="text-[11px] font-mono text-primary-container">Choose a preset above or configure any REST / JSON / RSS / ICS / Webhook app below.</p>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label for="conn-name" class="text-[11px] font-mono text-outline block mb-1">App / Connector Name</label>
+              <input id="conn-name" type="text" placeholder="e.g. My Gmail, Work GitHub, Notion Tasks" class="w-full px-3 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-xs font-mono text-white focus:border-primary-container outline-none" />
+            </div>
+            <div>
+              <label for="conn-type" class="text-[11px] font-mono text-outline block mb-1">App Type</label>
+              <select id="conn-type" class="w-full px-3 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-xs font-mono text-white focus:border-primary-container outline-none">
+                <option value="gmail">Gmail / Email</option>
+                <option value="calendar">Calendar (.ics / Feed)</option>
+                <option value="github">GitHub</option>
+                <option value="productivity">Notion / Todoist / Linear</option>
+                <option value="webhook">Discord / Slack / Telegram / n8n</option>
+                <option value="custom" selected>Custom REST / RSS / JSON</option>
+              </select>
+            </div>
+            <div>
+              <label for="conn-target" class="text-[11px] font-mono text-outline block mb-1">Auto-Sync Target Domain</label>
+              <select id="conn-target" class="w-full px-3 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-xs font-mono text-white focus:border-primary-container outline-none">
+                <option value="tasks">Tasks &amp; Projects</option>
+                <option value="calendar">Schedule &amp; Calendar</option>
+                <option value="knowledge">Knowledge Base</option>
+                <option value="none">AI Context Only (No Import)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div class="md:col-span-2">
+              <label for="conn-url" class="text-[11px] font-mono text-outline block mb-1">Endpoint / Feed / Webhook URL (https:// or localhost)</label>
+              <input id="conn-url" type="url" placeholder="https://script.google.com/macros/s/.../exec or https://api.github.com/..." class="w-full px-3 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-xs font-mono text-white focus:border-primary-container outline-none" />
+            </div>
+            <div>
+              <label for="conn-secret-env" class="text-[11px] font-mono text-outline block mb-1">Backend Secret Env Name (Optional)</label>
+              <input id="conn-secret-env" type="text" placeholder="TADASHI_CONN_NOTION_TOKEN" class="w-full px-3 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-xs font-mono text-white focus:border-primary-container outline-none" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+            <div>
+              <label for="conn-items-path" class="text-[11px] font-mono text-outline block mb-1">JSON Items Path (Optional)</label>
+              <input id="conn-items-path" type="text" placeholder="e.g. messages or data.items" class="w-full px-3 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-xs font-mono text-white focus:border-primary-container outline-none" />
+            </div>
+            <div>
+              <label for="conn-mode" class="text-[11px] font-mono text-outline block mb-1">Direction</label>
+              <select id="conn-mode" class="w-full px-3 py-2 rounded-xl bg-surface-container border border-outline-variant/30 text-xs font-mono text-white focus:border-primary-container outline-none">
+                <option value="pull">Read / Sync Inbound Only</option>
+                <option value="pull_and_push">Two-Way (Read + Outbound w/ Approval)</option>
+                <option value="push">Outbound Webhook Only</option>
+              </select>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <label class="flex items-center gap-2 text-xs font-mono text-outline cursor-pointer">
+                <input id="conn-proxy" type="checkbox" class="rounded border-outline-variant/40" />
+                <span>Use Backend Proxy</span>
+              </label>
+              <button type="button" onclick="window.saveConnectorForm()" class="px-4 py-2 rounded-xl bg-primary-container text-surface-container-lowest font-mono text-xs font-bold hover:bg-surface-tint transition-all active:scale-95">
+                + Save &amp; Connect
+              </button>
+            </div>
+          </div>
+          <p class="text-[11px] text-outline font-mono">Security: API tokens are never saved in browser storage; put private tokens in <code class="text-primary-container">.env</code> as <code class="text-primary-container">TADASHI_CONN_*</code> and check "Use Backend Proxy".</p>
+        </div>
+
+        <!-- Connected Apps List & Live Data Feed -->
+        ${connectors.length === 0 ? `
+          <div class="py-8 text-center text-outline font-mono text-xs border border-dashed border-outline-variant/25 rounded-xl">
+            No external apps connected yet. Pick a preset above (like Gmail Apps Script or GitHub) and click <strong>+ Save &amp; Connect</strong>.
+          </div>
+        ` : `
+          <div class="space-y-3">
+            ${connectors.map(c => {
+      const items = c.cachedItems || [];
+      const safeId = Utils.escapeHtml(c.id);
+      return `
+                <div class="p-4 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 space-y-3">
+                  <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="material-symbols-outlined text-[18px]" style="color:${Utils.escapeHtml(c.color || '#00d4ff')}">${Utils.escapeHtml(c.icon || 'hub')}</span>
+                        <span class="text-sm font-bold text-white">${Utils.escapeHtml(c.name)}</span>
+                        <span class="text-[11px] px-2 py-0.5 rounded font-mono bg-surface-container text-outline border border-outline-variant/25">${Utils.escapeHtml(c.appType)} · ${Utils.escapeHtml(c.mode)}</span>
+                        <span class="text-[11px] px-2 py-0.5 rounded font-mono ${c.lastStatus === 'synced' ? 'bg-tertiary/15 text-tertiary border border-tertiary/30' : c.lastStatus === 'error' ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'bg-surface-container text-outline'}">
+                          ${Utils.escapeHtml(c.lastStatus || 'ready')}
+                        </span>
+                      </div>
+                      <p class="text-[11px] text-outline font-mono truncate mt-1">${Utils.escapeHtml(c.endpointUrl)}${c.secretEnvName ? ` · Secret: ${Utils.escapeHtml(c.secretEnvName)}` : ''}</p>
+                      ${c.lastError ? `<p class="text-[11px] text-rose-400 font-mono mt-1">Error: ${Utils.escapeHtml(c.lastError)}</p>` : ''}
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap shrink-0">
+                      <button type="button" onclick="window.syncOneConnector('${safeId}')" class="px-3 py-1.5 rounded-lg bg-primary-container/20 hover:bg-primary-container/30 text-primary border border-primary-container/30 font-mono text-xs font-bold transition-all">
+                        Sync Now
+                      </button>
+                      ${items.length > 0 && c.syncTarget !== 'none' ? `
+                        <button type="button" onclick="window.importConnectorItems('${safeId}')" class="px-3 py-1.5 rounded-lg bg-tertiary/15 hover:bg-tertiary/25 text-tertiary border border-tertiary/30 font-mono text-xs font-bold transition-all">
+                          Import (${items.length}) → ${Utils.escapeHtml(c.syncTarget)}
+                        </button>
+                      ` : ''}
+                      <button type="button" onclick="window.askAiAboutConnector('${safeId}')" class="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-white border border-outline-variant/25 font-mono text-xs transition-all">
+                        Ask AI
+                      </button>
+                      <button type="button" onclick="window.removeConnector('${safeId}')" aria-label="Remove connector ${safeId}" class="px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 font-mono text-xs transition-all">
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                  ${items.length > 0 ? `
+                    <div class="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar pt-2 border-t border-outline-variant/10">
+                      ${items.slice(0, 6).map(it => {
+        const safeUrl = (it.url && /^https?:\/\//i.test(it.url)) ? Utils.escapeHtml(it.url) : '';
+        return `
+                          <div class="p-2.5 rounded-lg bg-surface-container/60 border border-outline-variant/15 flex items-start justify-between gap-3">
+                            <div class="min-w-0">
+                              <p class="text-xs font-semibold text-white truncate">${Utils.escapeHtml(it.title)}</p>
+                              ${it.summary ? `<p class="text-[11px] text-outline font-mono line-clamp-2 mt-0.5">${Utils.escapeHtml(it.summary)}</p>` : ''}
+                              <p class="text-[11px] text-outline/80 font-mono mt-0.5">${it.sender ? Utils.escapeHtml(it.sender) + ' · ' : ''}${it.date ? Utils.escapeHtml(String(it.date).slice(0, 16)) : ''}</p>
+                            </div>
+                            ${safeUrl ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="text-[11px] font-mono text-primary-container hover:underline shrink-0">Open ↗</a>` : ''}
+                          </div>
+                        `;
+      }).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+    }).join('')}
+          </div>
+        `}
+      </div>
+
+      <!-- SUBSCRIPTIONS -->
       <div class="glass-surface p-5 rounded-xl border border-outline-variant/20 space-y-3">
         <div class="flex items-center justify-between pb-2 border-b border-outline-variant/10">
           <h4 class="text-sm font-bold text-white flex items-center gap-2">
             <span class="material-symbols-outlined text-cyan-400 text-[18px]">devices</span>
             Active Subscriptions &amp; Monthly Burn
           </h4>
-          <span class="text-xs font-mono font-bold text-amber-400">Total: ₹2,840 / mo</span>
+          <span class="text-xs font-mono font-bold text-amber-400">Total: ₹${totalSubsCost} / mo</span>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          ${subs.map(sb => `
-            <div class="p-3 rounded-lg bg-surface-container-lowest/60 border border-outline-variant/15 flex items-center justify-between">
-              <div>
-                <p class="text-xs font-bold text-white">${sb.name}</p>
-                <p class="text-[10px] text-outline font-mono">${sb.date}</p>
+        ${subs.length === 0 ? `
+          <p class="text-xs font-mono text-outline py-4 text-center">No subscriptions logged. Tell TADASHI (e.g. "Add Spotify ₹119/mo") to track one.</p>
+        ` : `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            ${subs.map(sb => `
+              <div class="p-3 rounded-lg bg-surface-container-lowest/60 border border-outline-variant/15 flex items-center justify-between">
+                <div>
+                  <p class="text-xs font-bold text-white">${Utils.escapeHtml(sb.name)}</p>
+                  <p class="text-[11px] text-outline font-mono">${Utils.escapeHtml(sb.renewal || sb.date || sb.status || 'Active')}</p>
+                </div>
+                <span class="text-xs font-mono font-bold text-primary-container">₹${Number(sb.amount ?? sb.cost) || 0}/${Utils.escapeHtml(sb.period || 'mo')}</span>
               </div>
-              <span class="text-xs font-mono font-bold text-primary-container">₹${sb.cost}/mo</span>
-            </div>
-          `).join('')}
-        </div>
+            `).join('')}
+          </div>
+        `}
       </div>
     `;
   }
 
+  window.applyConnectorPreset = function (presetId) {
+    if (!window.ConnectorEngine || !window.ConnectorEngine.PRESETS[presetId]) return;
+    const p = window.ConnectorEngine.PRESETS[presetId];
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+    setVal('conn-name', p.label.split(' (')[0]);
+    setVal('conn-type', p.appType);
+    setVal('conn-target', p.syncTarget);
+    setVal('conn-url', p.endpointUrl || '');
+    setVal('conn-secret-env', p.secretEnvName || '');
+    setVal('conn-items-path', p.itemsPath || '');
+    setVal('conn-mode', p.mode || 'pull');
+    const proxyEl = document.getElementById('conn-proxy');
+    if (proxyEl) proxyEl.checked = Boolean(p.useBackendProxy);
+    const hintEl = document.getElementById('conn-preset-hint');
+    if (hintEl) hintEl.textContent = p.hint || '';
+    if (presetId === 'gmail_bridge') {
+      const box = document.getElementById('gmail-bridge-box');
+      if (box) box.classList.remove('hidden');
+    }
+  };
+
+  window.copyGmailBridgeScript = function () {
+    if (!window.ConnectorEngine) return;
+    const code = window.ConnectorEngine.getAppsScriptTemplate();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code);
+      if (typeof window.showToast === 'function') window.showToast('Gmail Apps Script copied! Paste at script.google.com');
+    }
+  };
+
+  window.saveConnectorForm = async function () {
+    if (!window.ConnectorEngine) return;
+    const val = (id) => (document.getElementById(id)?.value || '').trim();
+    const proxy = Boolean(document.getElementById('conn-proxy')?.checked);
+    try {
+      const saved = window.ConnectorEngine.saveConnector({
+        name: val('conn-name') || 'Connected App',
+        appType: val('conn-type') || 'custom',
+        syncTarget: val('conn-target') || 'tasks',
+        endpointUrl: val('conn-url'),
+        secretEnvName: val('conn-secret-env'),
+        itemsPath: val('conn-items-path'),
+        mode: val('conn-mode') || 'pull',
+        useBackendProxy: proxy,
+        allowOutbound: val('conn-mode') !== 'pull'
+      });
+      if (typeof window.showToast === 'function') window.showToast(`Connected "${saved.name}"! Running initial sync...`);
+      if (saved.mode !== 'push') {
+        try {
+          const syncRes = await window.ConnectorEngine.syncConnector(saved.id);
+          if (typeof window.showToast === 'function') window.showToast(`Synced ${syncRes.items.length} item(s) from ${saved.name}`);
+        } catch (syncErr) {
+          if (typeof window.showToast === 'function') window.showToast(`Saved "${saved.name}", sync note: ${syncErr.message}`);
+        }
+      }
+      if (typeof window.renderDomainPage === 'function') window.renderDomainPage('digital-life');
+    } catch (err) {
+      if (typeof window.showToast === 'function') window.showToast('Connector error: ' + err.message);
+    }
+  };
+
+  window.syncOneConnector = async function (id) {
+    if (!window.ConnectorEngine) return;
+    try {
+      if (typeof window.showToast === 'function') window.showToast('Syncing app connector...');
+      const res = await window.ConnectorEngine.syncConnector(id);
+      if (typeof window.showToast === 'function') window.showToast(`Synced ${res.items.length} item(s) from ${res.connector.name}`);
+    } catch (err) {
+      if (typeof window.showToast === 'function') window.showToast('Sync failed: ' + err.message);
+    }
+    if (typeof window.renderDomainPage === 'function') window.renderDomainPage('digital-life');
+  };
+
+  window.syncAllConnectorsNow = async function () {
+    if (!window.ConnectorEngine) return;
+    if (typeof window.showToast === 'function') window.showToast('Syncing all connected apps...');
+    const results = await window.ConnectorEngine.syncAll();
+    const okCount = results.filter(r => r.ok).length;
+    if (typeof window.showToast === 'function') window.showToast(`Synced ${okCount}/${results.length} connector(s).`);
+    if (typeof window.renderDomainPage === 'function') window.renderDomainPage('digital-life');
+  };
+
+  window.importConnectorItems = function (id) {
+    if (!window.ConnectorEngine) return;
+    try {
+      const res = window.ConnectorEngine.importItemsToDomain(id);
+      if (typeof window.showToast === 'function') window.showToast(`Imported ${res.importedCount} new item(s) into ${res.domain}.`);
+    } catch (err) {
+      if (typeof window.showToast === 'function') window.showToast('Import failed: ' + err.message);
+    }
+  };
+
+  window.removeConnector = function (id) {
+    if (!window.ConnectorEngine) return;
+    const conn = window.ConnectorEngine.getConnector(id);
+    if (!confirm(`Disconnect and remove "${conn ? conn.name : id}"?`)) return;
+    window.ConnectorEngine.deleteConnector(id);
+    if (typeof window.showToast === 'function') window.showToast('Connector removed.');
+    if (typeof window.renderDomainPage === 'function') window.renderDomainPage('digital-life');
+  };
+
+  window.askAiAboutConnector = function (id) {
+    const conn = window.ConnectorEngine ? window.ConnectorEngine.getConnector(id) : null;
+    if (typeof window.switchTab === 'function') window.switchTab('view-tadashi');
+    if (typeof window.populatePrompt === 'function' && conn) {
+      window.populatePrompt(`Check my "${conn.name}" connector feed and summarize important updates or action items.`);
+    }
+  };
+
   // --- 21. ANALYTICS ---
   function renderAnalyticsDomain(s) {
+    const score = Number(s.user?.lifeScore ?? 80);
+    const pendingTasks = (s.tasks || []).filter(t => t.status !== 'done').length;
+    const doneTasks = (s.tasks || []).filter(t => t.status === 'done').length;
+    const goals = s.goals || [];
+    const avgGoalPct = goals.length ? Math.round(goals.reduce((a, g) => a + (Number(g.progress) || 0), 0) / goals.length) : 0;
+    const gymDone = Number(s.fitness?.weekDone) || 0;
+    const gymGoal = Number(s.fitness?.weeklyGoal) || 6;
+    const savings = Number(s.finance?.savings) || 0;
     return `
       <div class="glass-surface p-5 rounded-xl border border-outline-variant/20 space-y-4">
         <div class="flex items-center justify-between pb-2 border-b border-outline-variant/10">
           <h4 class="text-sm font-bold text-white flex items-center gap-2">
             <span class="material-symbols-outlined text-primary-container text-[18px]">query_stats</span>
-            Holistic Life Quality Index: 84 / 100
+            Holistic Life Quality Index: ${score} / 100
           </h4>
-          <span class="text-xs font-mono text-tertiary font-bold">Optimal Balance</span>
+          <span class="text-xs font-mono text-tertiary font-bold">Live DB Telemetry</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
+          <div class="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/15">
+            <span class="text-[11px] text-outline block">Goals Avg Progress</span>
+            <span class="text-base font-bold text-secondary">${avgGoalPct}% (${goals.length})</span>
+          </div>
+          <div class="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/15">
+            <span class="text-[11px] text-outline block">Tasks (Done / Left)</span>
+            <span class="text-base font-bold text-primary-container">${doneTasks} / ${pendingTasks}</span>
+          </div>
+          <div class="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/15">
+            <span class="text-[11px] text-outline block">Gym Split Week</span>
+            <span class="text-base font-bold text-tertiary">${gymDone} / ${gymGoal} Days</span>
+          </div>
+          <div class="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/15">
+            <span class="text-[11px] text-outline block">Trip Savings Total</span>
+            <span class="text-base font-bold text-amber-400">₹${savings.toLocaleString('en-IN')}</span>
+          </div>
         </div>
         <p class="text-xs text-outline font-mono leading-relaxed">
-          System analytics aggregates live invariant telemetry across all 23 life domains. 
-          Current strength: Physical Vitality (91%) &amp; Routines (95%). 
-          Active Focus: LeetCode Python 150 Sprint (48 solved) &amp; Artificial Intelligence Lab.
+          System analytics aggregates live telemetry from your Dedicated PC Database across all 23 domains for Master's daily &amp; weekly briefings.
         </p>
       </div>
     `;
@@ -3512,6 +3837,20 @@
             System Engine &amp; AI Model Router
           </h4>
           <p class="text-xs text-outline font-mono mt-1">Configure OmniRoute, FreeLLMAPI, local Ollama, or Google Gemini cloud keys.</p>
+        </div>
+
+        <!-- Universal App Connectors Quick Access -->
+        <div class="p-4 rounded-xl bg-surface-container-lowest/80 border border-primary-container/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p class="text-xs font-bold text-white flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary-container text-[18px]">cable</span>
+              Universal App Connectors (Gmail, Calendar, GitHub, Notion, Webhooks)
+            </p>
+            <p class="text-[11px] text-outline font-mono mt-0.5">Connect daily apps so TADASHI AI can read feeds, import tasks/events, and send approved alerts.</p>
+          </div>
+          <button type="button" onclick="openDomainPage('digital-life')" class="px-4 py-2 rounded-xl bg-primary-container/20 hover:bg-primary-container/30 text-primary border border-primary-container/35 font-mono text-xs font-bold shrink-0 transition-all">
+            Manage Connectors →
+          </button>
         </div>
 
         <!-- 1. AI GATEWAY (OMNIROUTE & FREELLMAPI) -->
@@ -3663,8 +4002,13 @@ cd freellmapi && npm install && npm run dev
         <div class="p-4 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 space-y-3">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <p class="text-xs font-bold text-white">LocalStorage Database &amp; Backups</p>
-              <p class="text-[10px] text-outline font-mono">Export, import, or safely reset persistent LifeOS state across all 23 domains</p>
+              <p class="text-xs font-bold text-white flex items-center gap-2 flex-wrap">
+                Dedicated PC Database &amp; Backups
+                <span class="text-[11px] px-2 py-0.5 rounded-full font-mono bg-tertiary/15 text-tertiary border border-tertiary/30">
+                  ${(window.PCVault && window.PCVault.getStatus().diskDbReady) ? 'IndexedDB + Disk Vault Active' : 'IndexedDB Vault Active'}
+                </span>
+              </p>
+              <p class="text-[11px] text-outline font-mono">Auto-saves all 23 domains, memories, connectors &amp; chat to IndexedDB + data/tadashi-pc-db.json</p>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
               <input type="file" id="tadashi-import-input" accept=".json,application/json" class="hidden" onchange="window.importData(event)">
@@ -3672,10 +4016,16 @@ cd freellmapi && npm install && npm run dev
                 <span class="material-symbols-outlined text-[15px]">download</span>
                 <span>Export JSON</span>
               </button>
-              <button onclick="if(confirm('Clear predicate dummy data (fake tasks, dummy exams, mock transactions) and start fresh with real personal data? Your profile, memories, and API keys are completely preserved.')){ if(DB && DB.clearMockData){ DB.clearMockData(); if(window.showToast) showToast('✓ Mock data cleared! Ready for real data.'); if(typeof openDomainPage==='function') openDomainPage('settings',false); } }" class="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-amber-400/40 text-amber-300 font-mono text-xs font-semibold flex items-center gap-1.5 transition-all" title="Clear fake seed tasks/finances to enter real data">
+              <button onclick="window.confirmClearMockData()" class="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-amber-400/40 text-amber-300 font-mono text-xs font-semibold flex items-center gap-1.5 transition-all" title="Clear fake seed tasks/finances to enter real data">
                 <span class="material-symbols-outlined text-[15px]">cleaning_services</span>
                 <span>Clear Mock Data</span>
               </button>
+              ${(window.DB && window.DB.hasPreClearBackup && window.DB.hasPreClearBackup()) ? `
+                <button onclick="window.restorePreClearBackup()" class="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/30 text-outline hover:text-white font-mono text-xs font-semibold flex items-center gap-1.5 transition-all">
+                  <span class="material-symbols-outlined text-[15px]">undo</span>
+                  <span>Restore Pre-Clear</span>
+                </button>
+              ` : ''}
               <a href="USER_PROFILE_QUESTIONNAIRE.md" target="_blank" class="px-3 py-1.5 rounded-lg bg-primary-container/15 hover:bg-primary-container/25 border border-primary-container/30 text-primary-container font-mono text-xs font-semibold flex items-center gap-1.5 transition-all" title="Open the questionnaire to update details about yourself">
                 <span class="material-symbols-outlined text-[15px]">assignment</span>
                 <span>Profile Questionnaire</span>
@@ -3825,8 +4175,12 @@ cd freellmapi && npm install && npm run dev
     const currentVer = engine ? engine.getCurrentVersion() : '5.9.0';
     const activePatches = engine ? engine.getActivePatches() : [];
     const hasBackup = engine ? engine.hasPreUpdateBackup() : false;
-    const history = (window.DB && window.DB.updates && typeof window.DB.updates.getHistory === 'function') 
-      ? window.DB.updates.getHistory() 
+    const feedUrl = (engine && typeof engine.getUpdateFeedUrl === 'function') ? engine.getUpdateFeedUrl() : '';
+    const pwaStatus = (typeof window !== 'undefined' && typeof window.getPwaInstallStatus === 'function')
+      ? window.getPwaInstallStatus()
+      : { isStandalone: false, canPromptInstall: false, swSupported: false, swActive: false, isFileProtocol: false };
+    const history = (window.DB && window.DB.updates && typeof window.DB.updates.getHistory === 'function')
+      ? window.DB.updates.getHistory()
       : [];
 
     return `
@@ -3872,6 +4226,51 @@ cd freellmapi && npm install && npm run dev
           </div>
         </div>
 
+        <!-- PC Desktop App & Offline Installation Card -->
+        <div class="glass-surface rounded-2xl p-5 border border-primary-container/25 bg-primary-container/5 space-y-3">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="material-symbols-outlined text-primary-container text-[20px]">desktop_windows</span>
+                <h4 class="text-sm font-bold text-white font-mono">Download / Run TADASHI on PC (No Terminal Required)</h4>
+                <span class="text-[11px] px-2 py-0.5 rounded-full font-mono ${pwaStatus.isStandalone ? 'bg-tertiary/15 text-tertiary border border-tertiary/30' : 'bg-surface-container text-outline border border-outline-variant/25'}">
+                  ${pwaStatus.isStandalone ? 'Installed PC App' : (pwaStatus.isFileProtocol ? 'Local File Mode' : 'Browser Mode')}
+                </span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full font-mono ${pwaStatus.swActive ? 'bg-tertiary/15 text-tertiary border border-tertiary/30' : 'bg-amber-400/20 text-amber-300 border border-amber-400/40'}">
+                  ${pwaStatus.swActive ? 'Offline Cache Ready' : (pwaStatus.isFileProtocol ? 'SW Disabled on file://' : 'Caching App Shell')}
+                </span>
+              </div>
+              <p class="text-xs text-outline font-mono">
+                Install TADASHI as a standalone PC desktop app for offline use and one-click Update Center patching.
+              </p>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0 flex-wrap">
+              ${pwaStatus.isStandalone ? `
+                <span class="px-4 py-2 rounded-xl bg-tertiary/15 text-tertiary border border-tertiary/30 font-mono text-xs font-bold flex items-center gap-1.5">
+                  <span class="material-symbols-outlined text-[16px]">check_circle</span>
+                  Running as PC App
+                </span>
+              ` : `
+                <button type="button" onclick="if(typeof window.installTadashiApp==='function') window.installTadashiApp();" class="px-4 py-2.5 rounded-xl bg-primary-container text-surface-container-lowest font-mono text-xs font-bold hover:bg-surface-tint transition-all flex items-center gap-2 cyan-glow active:scale-95">
+                  <span class="material-symbols-outlined text-[16px]">download_for_offline</span>
+                  ${pwaStatus.canPromptInstall ? 'Install App on PC' : 'Install / Download on PC'}
+                </button>
+              `}
+              <button type="button" onclick="var g=document.getElementById('pc-install-guide'); if(g) g.classList.toggle('hidden');" class="px-3.5 py-2.5 rounded-xl bg-surface-container hover:bg-surface-container-high text-white font-mono text-xs border border-outline-variant/25 transition-all">
+                PC Shortcut Guide
+              </button>
+            </div>
+          </div>
+
+          <div id="pc-install-guide" class="hidden pt-3 border-t border-outline-variant/15 text-xs font-mono text-on-surface/90 space-y-2">
+            <p class="text-primary-container font-semibold">Two ways to launch TADASHI on Windows without typing localhost commands:</p>
+            <ol class="list-decimal pl-5 space-y-1 text-outline">
+              <li><span class="text-white font-semibold">Browser Desktop App (PWA):</span> In Chrome/Edge, click the <span class="text-primary-container">Install TADASHI</span> icon in the right side of the address bar (or Menu → Apps → Install this site as an app). Once installed, the offline Service Worker keeps it running and Update Center patches persist across restarts.</li>
+              <li><span class="text-white font-semibold">Zero-Terminal Windows Shortcut:</span> Run <code class="text-primary-container">powershell -ExecutionPolicy Bypass -File scripts/install-desktop-shortcut.ps1</code> once to place a <span class="text-white">TADASHI LifeOS</span> icon on your Desktop. Double-clicking it silently starts the local server in the background and opens TADASHI in its own app window.</li>
+            </ol>
+          </div>
+        </div>
+
         <!-- Navigation Tabs -->
         <div class="flex items-center gap-2 border-b border-outline-variant/15 pb-2 overflow-x-auto no-scrollbar" id="update-center-tabs">
           <button onclick="switchUpdateTab('apply')" id="tab-btn-apply" class="update-tab-btn px-4 py-2 rounded-xl font-mono text-xs font-semibold bg-primary-container/20 text-primary border border-primary-container/30 transition-all flex items-center gap-2">
@@ -3894,6 +4293,24 @@ cd freellmapi && npm install && npm run dev
 
         <!-- TAB 1: APPLY UPDATE PACKAGE -->
         <div id="update-pane-apply" class="update-pane space-y-6">
+          <!-- Remote / Local URL Update Fetcher -->
+          <div class="glass-surface rounded-2xl p-5 border border-outline-variant/15 space-y-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <h4 class="text-sm font-semibold text-white font-mono flex items-center gap-2">
+                <span class="material-symbols-outlined text-primary-container text-[18px]">cloud_sync</span>
+                Check &amp; Pull Update from URL
+              </h4>
+              <span class="text-[11px] text-outline font-mono">Fetches an update-manifest.json package directly into Update Center</span>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <input type="url" id="remote-manifest-url" value="${Utils.escapeHtml(feedUrl)}" placeholder="https://your-deployment.vercel.app/update-manifest.json (or ./update-manifest.json)" class="flex-1 rounded-xl bg-surface-container-lowest border border-outline-variant/30 px-3.5 py-2 font-mono text-xs text-white placeholder:text-outline/50 focus:outline-none focus:border-primary-container" />
+              <button type="button" onclick="fetchRemoteUpdateManifest()" class="px-4 py-2 rounded-xl bg-primary-container/20 hover:bg-primary-container/30 text-primary border border-primary-container/35 font-mono text-xs font-bold transition-all flex items-center justify-center gap-2 shrink-0 active:scale-95">
+                <span class="material-symbols-outlined text-[16px]">sync</span>
+                Fetch &amp; Verify
+              </button>
+            </div>
+          </div>
+
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
             
             <!-- Upload Box -->
@@ -4103,7 +4520,7 @@ cd freellmapi && npm install && npm run dev
     `;
   }
 
-  window.switchUpdateTab = function(tabName) {
+  window.switchUpdateTab = function (tabName) {
     document.querySelectorAll('.update-pane').forEach(el => el.classList.add('hidden'));
     document.querySelectorAll('.update-tab-btn').forEach(btn => {
       btn.className = "update-tab-btn px-4 py-2 rounded-xl font-mono text-xs font-medium text-outline hover:text-white hover:bg-surface-container transition-all flex items-center gap-2";
@@ -4116,7 +4533,7 @@ cd freellmapi && npm install && npm run dev
     }
   };
 
-  window.loadManifestTemplateIntoTextarea = function() {
+  window.loadManifestTemplateIntoTextarea = function () {
     const textarea = document.getElementById('raw-manifest-textarea');
     if (!textarea) return;
     if (window.UpdateEngine && typeof window.UpdateEngine.generateManifestTemplate === 'function') {
@@ -4137,11 +4554,11 @@ cd freellmapi && npm install && npm run dev
     }
   };
 
-  window.handleManifestFileUpload = function(event) {
+  window.handleManifestFileUpload = function (event) {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = function(e) {
+    reader.onload = function (e) {
       try {
         const parsed = JSON.parse(e.target.result);
         const textarea = document.getElementById('raw-manifest-textarea');
@@ -4155,7 +4572,7 @@ cd freellmapi && npm install && npm run dev
     reader.readAsText(file);
   };
 
-  window.handleFolderFilesUpload = function(event) {
+  window.handleFolderFilesUpload = function (event) {
     const files = event.target.files;
     if (!files || files.length === 0) return;
     _stagedFilesMap = {};
@@ -4165,11 +4582,11 @@ cd freellmapi && npm install && npm run dev
     Array.from(files).forEach(f => {
       const path = f.webkitRelativePath || f.name;
       const reader = new FileReader();
-      reader.onload = function(e) {
+      reader.onload = function (e) {
         const content = e.target.result;
         _stagedFilesMap[path] = content;
         if (f.name === 'update-manifest.json' || f.name.endsWith('manifest.json')) {
-          try { foundManifest = JSON.parse(content); } catch(pe) {}
+          try { foundManifest = JSON.parse(content); } catch (pe) { }
         }
         readCount++;
         if (readCount === files.length) {
@@ -4186,7 +4603,7 @@ cd freellmapi && npm install && npm run dev
     });
   };
 
-  window.validatePastedManifest = function() {
+  window.validatePastedManifest = function () {
     const textarea = document.getElementById('raw-manifest-textarea');
     if (!textarea || !textarea.value.trim()) {
       alert('Please paste manifest JSON or select a file first.');
@@ -4200,7 +4617,7 @@ cd freellmapi && npm install && npm run dev
     }
   };
 
-  window.validateManifestObject = function(manifest, filesMap = {}) {
+  window.validateManifestObject = function (manifest, filesMap = {}) {
     if (!window.UpdateEngine) {
       alert('UpdateEngine is not loaded.');
       return;
@@ -4226,11 +4643,11 @@ cd freellmapi && npm install && npm run dev
       return;
     }
 
-    const riskBadge = res.stats.riskLevel === 'high' 
+    const riskBadge = res.stats.riskLevel === 'high'
       ? '<span class="px-2 py-0.5 rounded font-mono text-[10px] bg-error/20 text-error border border-error/30">HIGH RISK (Core runtime/DB)</span>'
       : res.stats.riskLevel === 'medium'
-      ? '<span class="px-2 py-0.5 rounded font-mono text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">MEDIUM RISK</span>'
-      : '<span class="px-2 py-0.5 rounded font-mono text-[10px] bg-tertiary/20 text-tertiary border border-tertiary/30">LOW RISK (Clean)</span>';
+        ? '<span class="px-2 py-0.5 rounded font-mono text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">MEDIUM RISK</span>'
+        : '<span class="px-2 py-0.5 rounded font-mono text-[10px] bg-tertiary/20 text-tertiary border border-tertiary/30">LOW RISK (Clean)</span>';
 
     previewEl.innerHTML = `
       <div class="space-y-4">
@@ -4271,7 +4688,7 @@ cd freellmapi && npm install && npm run dev
     `;
   };
 
-  window.applyLiveUpdate = async function() {
+  window.applyLiveUpdate = async function () {
     if (!_stagedManifest) {
       alert('No validated manifest staged for live update.');
       return;
@@ -4288,7 +4705,7 @@ cd freellmapi && npm install && npm run dev
     }
   };
 
-  window.rollbackLiveUpdate = async function() {
+  window.rollbackLiveUpdate = async function () {
     if (!window.UpdateEngine || !window.UpdateEngine.hasPreUpdateBackup()) {
       alert('No pre-update backup snapshot found.');
       return;
@@ -4303,17 +4720,44 @@ cd freellmapi && npm install && npm run dev
     }
   };
 
-  window.flushLivePatches = function() {
+  window.fetchRemoteUpdateManifest = async function () {
+    const input = document.getElementById('remote-manifest-url');
+    const url = input ? input.value.trim() : '';
+    if (!url) {
+      if (typeof window.showToast === 'function') window.showToast('Enter an update-manifest.json URL first.');
+      if (input) input.focus();
+      return;
+    }
+    if (!window.UpdateEngine || typeof window.UpdateEngine.fetchManifest !== 'function') {
+      if (typeof window.showToast === 'function') window.showToast('UpdateEngine is not loaded.');
+      return;
+    }
+    try {
+      if (typeof window.showToast === 'function') window.showToast('Checking update manifest...');
+      const manifest = await window.UpdateEngine.fetchManifest(url);
+      const textarea = document.getElementById('raw-manifest-textarea');
+      if (textarea) textarea.value = JSON.stringify(manifest, null, 2);
+      window.validateManifestObject(manifest, _stagedFilesMap);
+      if (typeof window.showToast === 'function') window.showToast('Update manifest fetched & verified!');
+    } catch (err) {
+      if (typeof window.showToast === 'function') window.showToast('Update fetch failed: ' + err.message);
+    }
+  };
+
+  window.flushLivePatches = async function () {
     if (!confirm('Flush all in-memory live patches and revert to base bundle?')) return;
     try {
       localStorage.removeItem('tadashi_live_patches');
       document.querySelectorAll('style[id^="tadashi-live-patch-"]').forEach(el => el.remove());
-      if (typeof window.showToast === 'function') window.showToast('In-memory patches flushed.');
+      if (window.UpdateEngine && typeof window.UpdateEngine.clearPatchCaches === 'function') {
+        await window.UpdateEngine.clearPatchCaches();
+      }
+      if (typeof window.showToast === 'function') window.showToast('In-memory and cached patches flushed.');
       if (typeof window.renderDomainPage === 'function') window.renderDomainPage(window.currentDomainId || 'updates');
-    } catch(e) {}
+    } catch (e) { }
   };
 
-  window.generateAndDownloadManifest = function() {
+  window.generateAndDownloadManifest = function () {
     const version = (document.getElementById('gen-version')?.value || '5.9.1').trim();
     const author = (document.getElementById('gen-author')?.value || 'Krishna Singh').trim();
     const filePath = (document.getElementById('gen-file-path')?.value || 'js/domain-pages.js').trim();
@@ -4348,7 +4792,7 @@ cd freellmapi && npm install && npm run dev
     if (typeof window.showToast === 'function') window.showToast('Downloaded update-manifest.json! 📦');
   };
 
-  window.generateAndCopyManifest = function() {
+  window.generateAndCopyManifest = function () {
     const version = (document.getElementById('gen-version')?.value || '5.9.1').trim();
     const author = (document.getElementById('gen-author')?.value || 'Krishna Singh').trim();
     const filePath = (document.getElementById('gen-file-path')?.value || 'js/domain-pages.js').trim();
@@ -4401,6 +4845,29 @@ cd freellmapi && npm install && npm run dev
       event.target.value = '';
     };
     reader.readAsText(file);
+  };
+
+  window.confirmClearMockData = function () {
+    if (confirm('Clear ALL demo/predicate mock items across all domains (tasks, goals, calendar, finance, fitness, relationships, shopping, travel, routines, knowledge, chat)?\n\nYour API keys, settings, and connectors will be preserved, and a safety backup will be saved.')) {
+      if (window.DB && typeof window.DB.clearMockData === 'function') {
+        window.DB.clearMockData();
+        if (typeof window.showToast === 'function') window.showToast('All demo/predicate data cleared! Ready for your real data.');
+        setTimeout(() => location.reload(), 450);
+      }
+    }
+  };
+
+  window.restorePreClearBackup = function () {
+    if (!window.DB || !window.DB.hasPreClearBackup || !window.DB.hasPreClearBackup()) {
+      if (typeof window.showToast === 'function') window.showToast('No pre-clear backup found.');
+      return;
+    }
+    if (confirm('Restore your data from the backup saved before Clear Mock Data?')) {
+      if (window.DB.restorePreClearBackup()) {
+        if (typeof window.showToast === 'function') window.showToast('Pre-clear backup restored! Reloading...');
+        setTimeout(() => location.reload(), 450);
+      }
+    }
   };
 
   // Safe guarded reset with pre-reset snapshot

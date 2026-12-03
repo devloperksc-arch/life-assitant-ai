@@ -337,10 +337,33 @@
     return clean;
   }
 
+  let _localTokenCache = '';
+
+  async function _getLocalToken() {
+    if (_localTokenCache) return _localTokenCache;
+    if (typeof fetch !== 'function' || typeof window === 'undefined' || !window.location || window.location.protocol === 'file:') {
+      return '';
+    }
+    try {
+      const res = await fetch('/api/local-session', { cache: 'no-store' });
+      if (res && res.ok) {
+        const data = await res.json();
+        if (data && data.localToken) {
+          _localTokenCache = String(data.localToken);
+          return _localTokenCache;
+        }
+      }
+    } catch (e) {}
+    return '';
+  }
+
   async function _callProxy(payload) {
+    const token = await _getLocalToken();
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['X-Tadashi-Local-Token'] = token;
     const res = await fetch('/api/connectors/fetch', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload)
     });
     const data = await res.json();
@@ -393,7 +416,10 @@
     async listBackendSecrets() {
       if (typeof fetch !== 'function') return [];
       try {
-        const res = await fetch('/api/connectors/secrets');
+        const token = await _getLocalToken();
+        const headers = {};
+        if (token) headers['X-Tadashi-Local-Token'] = token;
+        const res = await fetch('/api/connectors/secrets', { headers });
         if (!res.ok) return [];
         const data = await res.json();
         return Array.isArray(data.secretEnvNames) ? data.secretEnvNames : [];
