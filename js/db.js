@@ -397,6 +397,14 @@ const DB = (() => {
         _pushUndo();
         const subj = _state.study.subjects.find(s => s.id == subjectId); if (!subj) return null;
         subj.progress = progress; _save(); _emit('study', 'progress', { subjectId, progress }); return { ...subj };
+      },
+      logSession(session) {
+        _pushUndo();
+        if (!_state.study) _state.study = { subjects: [], sessions: [] };
+        if (!Array.isArray(_state.study.sessions)) _state.study.sessions = [];
+        const n = { id: _nextId(), date: new Date().toISOString().split('T')[0], duration: 45, ...(session || {}) };
+        _state.study.sessions.push(n);
+        _save(); _emit('study', 'logSession', n); return n;
       }
     },
 
@@ -569,6 +577,27 @@ const DB = (() => {
           _state.shopping.wishlist = _state.shopping.wishlist.filter(w => !w.item.toLowerCase().includes(itemName.toLowerCase()));
         }
         _save(); _emit('shopping', 'deleteWishlist', { itemName });
+      },
+      addGrocery(item) {
+        const obj = typeof item === 'string' ? { item, category: 'Groceries', qty: '1 unit' } : (item || {});
+        return api.shopping.addDmartItem(obj);
+      },
+      completeGrocery(nameOrId) {
+        _pushUndo();
+        const list = _state.shopping.dmartList || [];
+        const q = String(nameOrId || '').toLowerCase();
+        const hit = list.find(i => i.id == nameOrId || (i.item || '').toLowerCase().includes(q));
+        if (hit) hit.checked = !hit.checked;
+        _save(); _emit('shopping', 'completeGrocery', { nameOrId });
+        return hit ? { ...hit } : null;
+      },
+      deleteGrocery(nameOrId) {
+        _pushUndo();
+        const q = String(nameOrId || '').toLowerCase();
+        if (_state.shopping.dmartList) {
+          _state.shopping.dmartList = _state.shopping.dmartList.filter(i => i.id != nameOrId && !(i.item || '').toLowerCase().includes(q));
+        }
+        _save(); _emit('shopping', 'deleteGrocery', { nameOrId });
       }
     },
 
@@ -607,6 +636,13 @@ const DB = (() => {
       },
       markChoreDone(taskName) {
         return api.homeModule.updateChore(taskName, { status: 'ok', lastDone: new Date().toISOString().split('T')[0] });
+      },
+      addChore(c) {
+        _pushUndo();
+        if (!_state.homeModule.chores) _state.homeModule.chores = [];
+        const n = { id: _nextId(), status: 'pending', ...(typeof c === 'string' ? { task: c } : (c || {})) };
+        _state.homeModule.chores.push(n);
+        _save(); _emit('homeModule', 'addChore', n); return n;
       },
       addUtility(u) {
         _pushUndo(); _state.homeModule.utilities.push({ ...u }); _save(); _emit('homeModule', 'utility', u);
@@ -652,6 +688,22 @@ const DB = (() => {
       delete(id) {
         _pushUndo(); _state.travel.trips = _state.travel.trips.filter(t => t.id != id);
         _save(); _emit('travel', 'delete', { id }); return true;
+      },
+      togglePacking(tripName, itemName) {
+        _pushUndo();
+        const trips = _state.travel.trips || [];
+        const q = String(tripName || '').toLowerCase();
+        let t = q ? trips.find(x => (x.name || '').toLowerCase().includes(q)) : trips[0];
+        if (!t) {
+          t = { id: _nextId(), name: tripName || 'Upcoming Trip', status: 'planned', spent: 0, itinerary: [], packing: [] };
+          _state.travel.trips.push(t);
+        }
+        if (!Array.isArray(t.packing)) t.packing = [];
+        const iq = String(itemName || '').toLowerCase();
+        const existing = t.packing.find(p => (typeof p === 'string' ? p : p.item || '').toLowerCase() === iq);
+        if (existing && typeof existing === 'object') existing.done = !existing.done;
+        else t.packing.push({ item: itemName, done: true });
+        _save(); _emit('travel', 'packing', { tripName: t.name, itemName }); return { ...t };
       }
     },
 
@@ -745,8 +797,9 @@ const DB = (() => {
       addStep(type, step) {
         _pushUndo();
         if (!_state.routines[type]) _state.routines[type] = [];
-        _state.routines[type].push({ done: false, ...step });
-        _save(); _emit('routines', 'addStep', { type, step });
+        const stepObj = typeof step === 'string' ? { task: step } : (step || {});
+        _state.routines[type].push({ done: false, ...stepObj });
+        _save(); _emit('routines', 'addStep', { type, step: stepObj });
       }
     },
 
