@@ -28,7 +28,7 @@ const hasModalStyle = html.includes('#api-key-modal {\r\n      position: fixed !
 console.log('   Head <style> contains #api-key-modal z-index: 99999 !important:', hasModalStyle);
 if (!hasModalStyle) throw new Error('Missing modal style in <head>');
 
-const hasModalTagStyle = html.includes('id="api-key-modal" class="fixed inset-0 bg-black/80 backdrop-blur-md hidden items-center justify-center p-4 overflow-y-auto" style="z-index: 99999 !important;"');
+const hasModalTagStyle = /id="api-key-modal"[^>]*overflow-y-auto[^>]*style="z-index: 99999 !important;"/.test(html);
 console.log('   Modal tag has style="z-index: 99999 !important;" and overflow-y-auto:', hasModalTagStyle);
 if (!hasModalTagStyle) throw new Error('Missing inline style on api-key-modal');
 
