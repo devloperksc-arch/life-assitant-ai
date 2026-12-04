@@ -5,7 +5,49 @@
 // ============================================================
 
 const assert = require('assert');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon'
+};
+
+function startEphemeralAndroidServer() {
+  const rootDir = path.resolve(__dirname, '..');
+  const server = http.createServer((req, res) => {
+    const cleanPath = decodeURIComponent((req.url || '/').split('?')[0]).replace(/^\/+/, '') || 'index.html';
+    const targetPath = path.resolve(rootDir, cleanPath);
+    if (!targetPath.startsWith(rootDir + path.sep) && targetPath !== path.join(rootDir, 'index.html')) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    fs.readFile(targetPath, (err, data) => {
+      if (err) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      const ext = path.extname(targetPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      res.end(data);
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
 
 function fetchHttp(urlStr) {
   return new Promise((resolve, reject) => {
@@ -26,7 +68,9 @@ function fetchHttp(urlStr) {
 async function verifyPageLoading() {
   console.log('--- VERIFYING TADASHI LOCALHOST & PAGE LOADING ---');
 
-  const BASE_URL = 'http://127.0.0.1:8000';
+  let ephemeral = null;
+  const BASE_URL = process.env.TADASHI_VERIFY_BASE_URL || (ephemeral = await startEphemeralAndroidServer()).baseUrl;
+  try {
 
   // 1. Fetch index.html
   console.log(`\n[Step 1] Fetching ${BASE_URL}/index.html...`);
@@ -231,17 +275,22 @@ async function verifyPageLoading() {
   assert.strictEqual(tadashiOpens, tadashiCloses, `view-tadashi must be fully closed before view-manage (opens: ${tadashiOpens}, closes: ${tadashiCloses})`);
   console.log(`  ✓ view-tadashi is cleanly closed before view-manage (${tadashiOpens} divs balanced)`);
 
-  // Count 23 domain cards in view-manage
+  // Count 24 domain cards in view-manage
   const briefingsIdx = mainChunk.indexOf('id="view-briefings"');
   const manageChunk = mainChunk.substring(manageIdx, briefingsIdx);
   const cardMatches = manageChunk.match(/class="[^"]*domain-card[^"]*"/g) || [];
-  assert.strictEqual(cardMatches.length, 23, `view-manage must contain exactly 23 domain cards, found ${cardMatches.length}`);
-  console.log(`  ✓ view-manage contains all 23 domain cards in #domains-grid`);
+  assert.strictEqual(cardMatches.length, 24, `view-manage must contain exactly 24 domain cards, found ${cardMatches.length}`);
+  console.log(`  ✓ view-manage contains all 24 domain cards in #domains-grid`);
 
   console.log('\n======================================================');
   console.log(`ALL ASSETS, CONTAINERS, AND ${renderedCount} DOMAIN PAGES LOADED CLEANLY`);
   console.log(`Local Web Server: ${BASE_URL}`);
   console.log('======================================================\n');
+  } finally {
+    if (ephemeral && ephemeral.server) {
+      await new Promise((r) => ephemeral.server.close(r));
+    }
+  }
 }
 
 verifyPageLoading().catch(err => {
