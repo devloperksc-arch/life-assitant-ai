@@ -76,8 +76,11 @@ function runZeroApiTestSuite() {
 
   return (async () => {
     // Verify Data IN + Data OUT across ALL 24 domains via AI.chat() with NO API key!
-    const assertChat = async (prompt, mustContain, domainCheck) => {
-      const reply = await AI.chat(prompt, []);
+    const assertChat = async (prompt, mustContain, domainCheck, opts = {}) => {
+      const reply = await AI.chat(prompt, [], {
+        onConfirmationRequest: () => true,
+        ...opts
+      });
       assert(typeof reply === 'string' && reply.length > 0, `Empty reply for "${prompt}"`);
       if (mustContain) {
         assert(
@@ -90,7 +93,7 @@ function runZeroApiTestSuite() {
 
     // 01 Home
     await assertChat('set motto Consistency Beats Intensity', 'Consistency Beats Intensity');
-    await assertChat('show home', 'Home Dashboard', () => {
+    await assertChat('show home', 'Today Dashboard', () => {
       assert.strictEqual(DB.user.get().motto, 'Consistency Beats Intensity');
     });
 
@@ -224,19 +227,64 @@ function runZeroApiTestSuite() {
       assert.strictEqual(check.reason, 'generative_or_complex');
       let threwMissingKey = false;
       try {
-        await AI.chat(gp, []);
+        await AI.chat(gp, [], { allowAI: true });
       } catch (e) {
         threwMissingKey = /generative|API key/i.test(e.message);
       }
       assert.strictEqual(threwMissingKey, true, `Generative prompt without key should ask for API key: "${gp}"`);
     }
 
-    // Active-domain scoped shorthand check
-    const scopedTask = LCE.tryHandle('Clean laptop fan', { activeDomainId: 'tasks' });
-    assert.strictEqual(scopedTask.handled, true);
-    assert(DB.tasks.search('Clean laptop fan').length === 1);
+    // Normal unmatched input MUST return unsupported (no auto-Gemini, no key prompt, zero network calls)
+    const unmatchedRes = LCE.tryHandle('blorpxyz totally unrecognized input');
+    assert.strictEqual(unmatchedRes.handled, false);
+    assert.strictEqual(unmatchedRes.status, 'unsupported');
+    const unmatchedReply = await AI.chat('blorpxyz totally unrecognized input', []);
+    assert(/not recognized as a local action|Ask AI/i.test(unmatchedReply));
 
-    console.log('✓ Zero-API All-24-Domains IN/OUT + Generative AI separation verified (0 network calls, all 24 domains passed)!');
+    // Active-domain non-guessing + clarification + confirmation checks
+    const guessTask = LCE.tryHandle('random unstructured text', { activeDomainId: 'tasks' });
+    assert.strictEqual(guessTask.handled, false, 'Scoped fallback must not guess-and-add arbitrary text as task');
+    assert.strictEqual(guessTask.status, 'unsupported');
+
+    // Duplicate task title triggers clarification instead of blind duplicate creation
+    const dup1 = LCE.tryHandle('add task Clean Laptop Fan');
+    assert.strictEqual(dup1.status, 'handled');
+    const dup2 = LCE.tryHandle('add task Clean Laptop Fan');
+    assert.strictEqual(dup2.status, 'needs_clarification');
+    assert.strictEqual(DB.tasks.search('Clean Laptop Fan').length, 1);
+
+    // Multiple matches trigger clarification rather than picking first blindly
+    LCE.tryHandle('add task Weekly Report Alpha');
+    LCE.tryHandle('add task Weekly Report Beta');
+    const ambigDone = LCE.tryHandle('done task Weekly Report');
+    assert.strictEqual(ambigDone.status, 'needs_clarification');
+
+    // Ambiguous date triggers clarification
+    const ambigDate = LCE.tryHandle('add task Submit Essay next week');
+    assert.strictEqual(ambigDate.status, 'needs_clarification');
+
+    // Declined delete leaves data untouched; confirmed delete removes cleanly
+    const beforeCount = DB.tasks.search('Weekly Report Alpha').length;
+    const declined = LCE.tryHandle('delete task Weekly Report Alpha', { onConfirmationRequest: () => false });
+    assert.strictEqual(declined.status, 'cancelled');
+    assert.strictEqual(DB.tasks.search('Weekly Report Alpha').length, beforeCount);
+
+    const reqConf = LCE.tryHandle('delete task Weekly Report Alpha');
+    assert.strictEqual(reqConf.status, 'confirmation_required');
+    assert.strictEqual(DB.tasks.search('Weekly Report Alpha').length, beforeCount);
+
+    const confirmedDel = LCE.tryHandle('delete task Weekly Report Alpha', { onConfirmationRequest: () => true });
+    assert.strictEqual(confirmedDel.status, 'handled');
+    assert.strictEqual(DB.tasks.search('Weekly Report Alpha').length, 0);
+
+    // Zero network calls even when a key IS saved for normal daily actions
+    AI.setKey('AIzaSyLocalOnlyTestKey0000000000000001234', 'gemini');
+    await assertChat('show today', 'My Day');
+    await assertChat('add task Verify Offline Key Configured', 'Verify Offline Key Configured');
+    await assertChat('done task Verify Offline Key Configured', 'Marked task done');
+    AI.clearKey('gemini');
+
+    console.log('✓ Zero-API All-24-Domains IN/OUT + Ambiguity/Confirmations + Generative AI separation verified (0 network calls, all 24 domains passed)!');
   })();
 }
 

@@ -4,7 +4,7 @@
 // ============================================================
 
 const BUILD_ID = '__BUILD_ID__';
-const CACHE_NAME = `tadashi-shell-${BUILD_ID}-v5.23`;
+const CACHE_NAME = `tadashi-shell-${BUILD_ID}-v5.24`;
 
 const PRECACHE_ASSETS = [
   './',

@@ -22,7 +22,14 @@ const DB = (() => {
     } catch (e) { _state = null; }
     if (!_state) {
       _state = _clone(DATA);
-      _save();
+      // Do NOT stamp tadashi_db_updated_at = Date.now() on initial default seed,
+      // so PCVault / SQLite WAL master snapshot is never falsely considered older on fresh profiles!
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(_state));
+        if (!localStorage.getItem('tadashi_db_updated_at')) {
+          localStorage.setItem('tadashi_db_updated_at', '0');
+        }
+      } catch (e) { }
     } else if (typeof DATA !== 'undefined' && !_state._mockDataCleared) {
       // One-time upgrade from legacy predicate demo seed (v1) to Master's real profile (v2)
       const isLegacySeed = (!_state._profileSeedVersion || _state._profileSeedVersion < 2) && (
@@ -30,7 +37,7 @@ const DB = (() => {
         (Array.isArray(_state.relationships) && _state.relationships.some(r => r.name === 'Priya Singh' || r.name === 'Rohan Sharma'))
       );
       if (isLegacySeed) {
-        try { localStorage.setItem('tadashi_pre_clear_backup', JSON.stringify(_state)); } catch (e) {}
+        try { localStorage.setItem('tadashi_pre_clear_backup', JSON.stringify(_state)); } catch (e) { }
         _state = _clone(DATA);
         _save();
         return;
@@ -59,6 +66,7 @@ const DB = (() => {
   }
 
   let _saveTimer = null;
+  let _lastSaveStatus = { ok: true, error: null, persistedAt: null };
   function _flushSave() {
     if (_saveTimer) {
       clearTimeout(_saveTimer);
@@ -67,20 +75,37 @@ const DB = (() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(_state));
       localStorage.setItem('tadashi_db_updated_at', String(Date.now()));
+      _lastSaveStatus = { ok: true, error: null, persistedAt: Date.now() };
+    } catch (e) {
+      _lastSaveStatus = { ok: false, error: (e && e.message) ? e.message : 'LocalStorage write failed', persistedAt: _lastSaveStatus.persistedAt };
+      console.warn('TADASHI DB: localStorage write failed', e);
     }
-    catch (e) { console.warn('TADASHI DB: localStorage write failed', e); }
-    if (typeof window !== 'undefined' && window.PCVault && typeof window.PCVault.scheduleSync === 'function') {
+    if (_lastSaveStatus.ok && typeof window !== 'undefined' && window.PCVault && typeof window.PCVault.scheduleSync === 'function') {
       window.PCVault.scheduleSync();
     }
+    return { ..._lastSaveStatus };
   }
 
   function _save() {
+    // Synchronously verify capacity/persistence on write if needed, debounce heavy Vault disk sync
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(_state));
+      localStorage.setItem('tadashi_db_updated_at', String(Date.now()));
+      _lastSaveStatus = { ok: true, error: null, persistedAt: Date.now() };
+    } catch (e) {
+      _lastSaveStatus = { ok: false, error: (e && e.message) ? e.message : 'LocalStorage write failed', persistedAt: _lastSaveStatus.persistedAt };
+      console.warn('TADASHI DB: immediate localStorage save failed', e);
+      return { ..._lastSaveStatus };
+    }
     if (!_saveTimer) {
       _saveTimer = setTimeout(() => {
         _saveTimer = null;
-        _flushSave();
+        if (typeof window !== 'undefined' && window.PCVault && typeof window.PCVault.scheduleSync === 'function') {
+          window.PCVault.scheduleSync();
+        }
       }, 150);
     }
+    return { ..._lastSaveStatus };
   }
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -205,7 +230,7 @@ const DB = (() => {
       };
       _state.digitalLife = { subscriptions: [] };
 
-      try { localStorage.removeItem('tadashi_chat_history'); } catch (e) {}
+      try { localStorage.removeItem('tadashi_chat_history'); } catch (e) { }
 
       _flushSave();
       _emit('all', 'clearMockData', null);
@@ -274,7 +299,19 @@ const DB = (() => {
 
     onChange(fn) { _listeners.push(fn); },
     getAll() { if (_saveTimer) _flushSave(); return _clone(_state); },
-    flush() { if (_saveTimer) _flushSave(); },
+    getRawState() { return _state; },
+    flush() { return _flushSave(); },
+    getLastSaveStatus() { return { ..._lastSaveStatus }; },
+    verifyTaskPersisted(id) {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed.tasks) && parsed.tasks.some(t => String(t.id) === String(id));
+      } catch (_) {
+        return false;
+      }
+    },
 
     // ============================================================
     // USER / LIFE STATE

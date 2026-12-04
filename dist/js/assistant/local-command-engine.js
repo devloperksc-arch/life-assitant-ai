@@ -24,6 +24,9 @@
     'dashboard': 'home',
     'workspace': 'home',
     'overview': 'home',
+    'today': 'home',
+    'my day': 'home',
+    'day': 'home',
     'lifeos': 'home',
     'tadashi': 'tadashi',
     'memory': 'tadashi',
@@ -268,6 +271,63 @@
     return null;
   }
 
+  function hasAmbiguousDate(str) {
+    if (!str) return false;
+    if (extractDate(str)) return false;
+    return /\b(next\s+week|next\s+month|this\s+weekend|sometime|later|soon|one\s+day|eventually|tbd)\b/i.test(String(str));
+  }
+
+  function findTaskMatches(db, query) {
+    const q = String(query || '').trim().toLowerCase();
+    const all = db.tasks ? db.tasks.list() : [];
+    const exactId = all.filter(t => String(t.id) === String(query || '').trim());
+    if (exactId.length === 1) return exactId;
+    const exactTitle = all.filter(t => (t.title || '').trim().toLowerCase() === q);
+    if (exactTitle.length > 0) return exactTitle;
+    return all.filter(t => (t.title || '').toLowerCase().includes(q));
+  }
+
+  function gateDestructiveAction(summary, commandRaw, options) {
+    if (options && options.confirmed === true) return { allowed: true };
+    if (options && options.confirmed === false) {
+      return {
+        allowed: false,
+        response: {
+          handled: true,
+          status: 'cancelled',
+          cancelled: true,
+          mode: 'cancelled',
+          reply: `Cancelled: **${summary}**. No data was modified.`
+        }
+      };
+    }
+    if (options && typeof options.onConfirmationRequest === 'function') {
+      const ok = options.onConfirmationRequest({ action: summary, destructive: true, command: commandRaw });
+      if (ok === true) return { allowed: true };
+      return {
+        allowed: false,
+        response: {
+          handled: true,
+          status: 'cancelled',
+          cancelled: true,
+          mode: 'cancelled',
+          reply: `Declined: **${summary}**. Data left unchanged.`
+        }
+      };
+    }
+    return {
+      allowed: false,
+      response: {
+        handled: true,
+        status: 'confirmation_required',
+        confirmationRequired: true,
+        mode: 'confirmation_required',
+        pendingCommand: commandRaw,
+        reply: `⚠️ Confirm destructive action before changing data: **${summary}**.\nReply \`confirm ${commandRaw}\` or click Confirm.`
+      }
+    };
+  }
+
   function extractDurationMinutes(str) {
     if (!str) return null;
     const m = String(str).match(/\b(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|min|m)\b/i);
@@ -288,18 +348,23 @@
     switch (domainId) {
       case 'home': {
         const u = db.user ? db.user.get() : {};
-        const pending = (db.tasks ? db.tasks.list('pending') : []).length;
+        const openTasks = db.tasks ? db.tasks.list('pending') : [];
         const fin = db.finance ? db.finance.get() : {};
         const nut = db.nutrition ? (db.nutrition.get().today || {}) : {};
         const fit = db.fitness ? db.fitness.get() : {};
         const evts = db.calendar ? db.calendar.list(todayIso()) : [];
+        const taskList = openTasks.length
+          ? openTasks.slice(0, 10).map(t => `  - [ ] **${t.title}** (${t.priority || 'medium'}${t.deadline ? `, due ${t.deadline}` : ''}) *(id: ${t.id})*`).join('\n')
+          : '  - No open tasks right now.';
+        const evtList = evts.length
+          ? evts.map(e => `  - **${e.time || '--:--'}** — ${e.title}`).join('\n')
+          : '  - No scheduled custom events today.';
         return [
-          `### 01 · Home Dashboard (${u.preferredName || 'Master'})`,
-          `- **LifeScore:** ${u.lifeScore ?? 80}/100 | **Energy:** ${u.energyScore ?? 75}/100`,
-          `- **Pending Tasks:** ${pending} | **Today Events:** ${evts.length}`,
-          `- **Finance Balance:** ₹${(fin.balance ?? 0).toLocaleString()} (Spent this month: ₹${(fin.monthlyExpenses ?? 0).toLocaleString()})`,
-          `- **Nutrition Today:** ${nut.calories || 0}/${nut.target || 2400} kcal · Protein ${nut.protein || 0}g · Water ${nut.water || 0}L`,
-          `- **Fitness:** ${fit.weekDone || 0}/${fit.weeklyGoal || 6} workouts this week (Streak: ${fit.currentStreak || 0})`
+          `### 01 · My Day & Today Dashboard (${u.preferredName || 'Master'} · ${todayIso()})`,
+          `- **LifeScore:** ${u.lifeScore ?? 80}/100 | **Open Tasks:** ${openTasks.length} | **Today Events:** ${evts.length}`,
+          `**Today's Scheduled Events:**\n${evtList}`,
+          `**Open Tasks:**\n${taskList}`,
+          `- **Finance Balance:** ₹${(fin.balance ?? 0).toLocaleString()} | **Nutrition Today:** ${nut.calories || 0}/${nut.target || 2400} kcal · Water ${nut.water || 0}L | **Fitness:** ${fit.weekDone || 0}/${fit.weeklyGoal || 6}`
         ].join('\n');
       }
 
@@ -629,42 +694,58 @@
 
   // ---- MUTATION & INTENT MATCHER ----
   function tryHandle(rawMessage, options = {}) {
-    const raw = (rawMessage || '').trim();
-    if (!raw) return { handled: false };
+    let raw = (rawMessage || '').trim();
+    if (!raw) return { handled: false, status: 'unsupported' };
+    let effectiveOpts = options;
+    const confirmPrefix = raw.match(/^confirm\s+(.+)$/i);
+    if (confirmPrefix) {
+      raw = confirmPrefix[1].trim();
+      effectiveOpts = { ...options, confirmed: true };
+    }
     const lower = raw.toLowerCase();
-    const activeDomain = options.activeDomainId ? (resolveDomainId(options.activeDomainId) || options.activeDomainId) : null;
-    const onToolCall = options.onToolCall;
+    const activeDomain = effectiveOpts.activeDomainId ? (resolveDomainId(effectiveOpts.activeDomainId) || effectiveOpts.activeDomainId) : null;
+    const onToolCall = effectiveOpts.onToolCall;
     const db = getDB();
 
-    // 1. Greetings / Help / Built-in Intro & Summary (always zero-API)
+    // 1. Greetings / Help (always zero-API)
     if (/^(hi|hello|hey|greetings|hola|howdy|sup|good (morning|afternoon|evening))\b/i.test(lower)) {
       return {
         handled: true,
+        status: 'handled',
         mode: 'greeting',
-        reply: 'Ready, **Master**. All **24 LifeOS domains** are locally active for instant data input & output (no API key needed). Use the API key only when you want generative planning, rescheduling, or complex analysis.'
+        reply: 'Ready, **Master**. Show your day, add a task, or mark it done locally with no API key. Use **Ask AI** only when you want Gemini to plan or generate.'
       };
     }
     if (/^(help|commands|what can you do without api)\b/i.test(lower)) {
       return {
         handled: true,
+        status: 'handled',
         mode: 'help',
         reply: [
           '### Local Zero-API Controls (All 24 Domains)',
-          '- **Read / Take Data Out:** `"show tasks"`, `"my finances"`, `"bike status"`, `"show water"`, `"list contacts"`, `"show updates"`, `"connect status"`, `"export nutrition"`',
-          '- **Input / Update Data In:** `"add task <title>"`, `"done task <name>"`, `"spent 250 on lunch"`, `"drank 500ml water"`, `"log workout Push Day 45m"`, `"mood 4"`, `"buy oats"`, `"save note Title: body"`, `"morning done hydrate"`, `"log fuel 5L 550"`, `"remember <fact>"`',
-          '- **Navigation & Undo:** `"open connect"`, `"go to vehicle"`, `"undo"',
-          '- **Generative AI (Uses API Key):** `"reschedule my week"`, `"analyze my spending"`, `"generate 7-day study plan"`'
+          '- **Daily Loop:** `"show today"`, `"show my day"`, `"add task <title>"`, `"done task <title/id>"`, `"undo"`',
+          '- **Read / Take Data Out:** `"show tasks"`, `"my finances"`, `"bike status"`, `"show water"`, `"list contacts"`, `"show updates"`, `"connect status"`, `"export tasks"`',
+          '- **Input / Update Data In:** `"spent 250 on lunch"`, `"drank 500ml water"`, `"log workout Push Day 45m"`, `"mood 4"`, `"buy oats"`, `"save note Title: body"`, `"morning done hydrate"`, `"log fuel 5L 550"`, `"remember <fact>"`',
+          '- **Ask AI (Uses Gemini):** Click **Ask AI** when you want planning, rescheduling, or analysis.'
         ].join('\n')
       };
     }
 
-    // 2. Generative / complex thinking check — pass directly to LLM unless forced local
-    if (!options.forceLocal && isGenerativeOrComplex(raw)) {
-      return { handled: false, reason: 'generative_or_complex' };
+    // Bare "today" / "my day" / "show my day" / "show today"
+    if (/^(?:show\s+)?(?:my\s+day|today)$/i.test(lower)) {
+      if (!db) return { handled: false, status: 'unsupported', reason: 'no_db' };
+      const text = readDomainData('home');
+      emitTool(onToolCall, 'get_domain_data', { domain: 'home' }, { ok: true, result: text });
+      return { handled: true, status: 'handled', domain: 'home', mode: 'read', reply: text };
+    }
+
+    // 2. Generative / complex thinking check — NEVER auto-executed locally; must go via Ask AI
+    if (!effectiveOpts.forceLocal && isGenerativeOrComplex(raw)) {
+      return { handled: false, status: 'ask_ai_recommended', reason: 'generative_or_complex' };
     }
 
     if (!db) {
-      return { handled: false, reason: 'no_db' };
+      return { handled: false, status: 'unsupported', reason: 'no_db' };
     }
 
     // 3. Undo
@@ -672,15 +753,17 @@
       const ok = typeof db.undo === 'function' ? db.undo() : false;
       const msg = ok ? '↩️ Last database change undone cleanly.' : 'Nothing to undo in local history.';
       emitTool(onToolCall, 'undo_last_action', {}, { ok, result: msg });
-      return { handled: true, domain: activeDomain || 'home', mode: 'mutation', reply: msg };
+      return { handled: true, status: 'handled', domain: activeDomain || 'home', mode: 'mutation', reply: msg };
     }
 
-    // 4. Clear mock data
+    // 4. Clear mock data (Destructive -> confirmation required)
     if (/^clear\s+mock\s+data$/i.test(lower)) {
+      const gate = gateDestructiveAction('Clear all mock seed items across domains', raw, effectiveOpts);
+      if (!gate.allowed) return gate.response;
       if (typeof db.clearMockData === 'function') db.clearMockData();
       const msg = '🧹 Cleared mock seed data locally. Your custom real entries are ready.';
       emitTool(onToolCall, 'clear_mock_data', {}, { ok: true, result: msg });
-      return { handled: true, domain: 'settings', mode: 'mutation', reply: msg };
+      return { handled: true, status: 'handled', domain: 'settings', mode: 'mutation', reply: msg };
     }
 
     // 5. Navigation ("open <domain>", "go to <domain>", "switch to <domain>")
@@ -727,11 +810,13 @@
     if (memDel && globalScope.Memory) {
       const q = memDel[1].trim().toLowerCase();
       const hit = (globalScope.Memory.list() || []).find(m => String(m.id) === q || (m.content || '').toLowerCase().includes(q));
-      if (hit) {
-        globalScope.Memory.delete(hit.id);
-        return { handled: true, domain: 'tadashi', mode: 'mutation', reply: `🗑️ Removed memory: "${hit.content}"` };
+      if (!hit) {
+        return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tadashi', mode: 'clarify', reply: `No memory matched "${memDel[1]}".` };
       }
-      return { handled: true, domain: 'tadashi', mode: 'mutation', reply: `No memory matched "${memDel[1]}".` };
+      const gate = gateDestructiveAction(`Delete memory "${hit.content}"`, raw, effectiveOpts);
+      if (!gate.allowed) return gate.response;
+      globalScope.Memory.delete(hit.id);
+      return { handled: true, status: 'handled', domain: 'tadashi', mode: 'mutation', reply: `🗑️ Removed memory: "${hit.content}"` };
     }
 
     // --- CONNECT BRIDGE (24) ---
@@ -972,8 +1057,10 @@
       return { handled: true, domain: 'routines', mode: 'mutation', reply: `🌅 Added **${task}** to ${type} routine.` };
     }
     if (/^reset\s+routines?$/i.test(lower) && db.routines) {
+      const gate = gateDestructiveAction('Reset all morning & night routine progress for today', raw, effectiveOpts);
+      if (!gate.allowed) return gate.response;
       db.routines.resetDay();
-      return { handled: true, domain: 'routines', mode: 'mutation', reply: '🔄 Reset morning and night routines for a fresh day.' };
+      return { handled: true, status: 'handled', domain: 'routines', mode: 'mutation', reply: '🔄 Reset morning and night routines for a fresh day.' };
     }
 
     // --- SHOPPING (11) ---
@@ -1045,23 +1132,41 @@
     const subAdd = raw.match(/^(?:add|new)\s+sub(?:scription)?\s*:?\s+(.+)$/i);
     if (subAdd && db.digitalLife) {
       const txt = subAdd[1].trim();
-      const amount = extractAmount(txt) || 499;
+      const amount = extractAmount(txt);
+      if (amount === null || amount <= 0) {
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          domain: 'digital-life',
+          mode: 'clarify',
+          reply: `Please specify the monthly amount for subscription **${txt}** (for example: \`add subscription ${txt} ₹299\`). I won't guess the price.`
+        };
+      }
       const name = txt.replace(/(?:₹|rs\.?|inr)?\s*\d+(?:[.,]\d+)?\s*k?/ig, '').trim() || txt;
       db.digitalLife.addSubscription({ name, amount, period: 'Monthly', status: 'active' });
-      return { handled: true, domain: 'digital-life', mode: 'mutation', reply: `💻 Added subscription **${name}** (₹${amount}/mo).` };
+      return { handled: true, status: 'handled', domain: 'digital-life', mode: 'mutation', reply: `💻 Added subscription **${name}** (₹${amount}/mo).` };
     }
     const subDel = raw.match(/^(?:cancel|delete|remove)\s+sub(?:scription)?\s*:?\s+(.+)$/i);
     if (subDel && db.digitalLife) {
-      db.digitalLife.deleteSubscription(subDel[1].trim());
-      return { handled: true, domain: 'digital-life', mode: 'mutation', reply: `💻 Removed subscription matching **${subDel[1].trim()}**.` };
+      const subQ = subDel[1].trim();
+      const gate = gateDestructiveAction(`Delete subscription "${subQ}"`, raw, effectiveOpts);
+      if (!gate.allowed) return gate.response;
+      db.digitalLife.deleteSubscription(subQ);
+      return { handled: true, status: 'handled', domain: 'digital-life', mode: 'mutation', reply: `💻 Removed subscription matching **${subQ}**.` };
     }
 
     // --- DOCUMENTS (17) ---
     const docAdd = raw.match(/^(?:add|upload|register|save)\s+doc(?:ument)?\s*:?\s+(.+)$/i);
     if (docAdd && db.documents) {
-      const name = docAdd[1].trim();
-      const d = db.documents.add({ name, title: name, category: 'Personal', expires: '2028-01-01' });
-      return { handled: true, domain: 'documents', mode: 'mutation', reply: `📁 Registered document **${d.name || d.title}** in Vault.` };
+      const txt = docAdd[1].trim();
+      if (hasAmbiguousDate(txt)) {
+        return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'documents', mode: 'clarify', reply: 'Please provide an exact expiry date (`YYYY-MM-DD`) or omit the vague date phrase.' };
+      }
+      const expires = extractDate(txt) || null;
+      const name = txt.replace(/\b(\d{4}-\d{2}-\d{2}|today|tomorrow)\b/ig, '').replace(/\bexpir(?:ing|es|y)?\b/ig, '').trim() || txt;
+      const d = db.documents.add({ name, title: name, category: 'Personal', expires });
+      return { handled: true, status: 'handled', domain: 'documents', mode: 'mutation', reply: `📁 Registered document **${d.name || d.title}** in Vault${expires ? ` (expires ${expires})` : ''}.` };
     }
 
     // --- ENTERTAINMENT (16) ---
@@ -1126,59 +1231,199 @@
     // --- GOALS (05) ---
     const goalAdd = raw.match(/^(?:add|create|new|set)\s+(?:a\s+)?goal\s*:?\s+(.+)$/i);
     if (goalAdd && db.goals) {
-      const g = db.goals.add({ title: goalAdd[1].trim(), category: 'Personal', target: '2026-12-31', progress: 0 });
+      const g = db.goals.add({ title: goalAdd[1].trim(), category: 'Personal', target: null, progress: 0 });
       emitTool(onToolCall, 'manage_goals', { action: 'add', title: g.title }, { ok: true, result: g });
-      return { handled: true, domain: 'goals', mode: 'mutation', reply: `🎯 Added goal: **${g.title}**.` };
+      return { handled: true, status: 'handled', domain: 'goals', mode: 'mutation', reply: `🎯 Added goal: **${g.title}**.` };
     }
     const goalProg = raw.match(/^goal\s+progress\s+(\d{1,3})%?(?:\s+(?:for|on)\s+(.+))?$/i);
     if (goalProg && db.goals) {
       const pct = Math.max(0, Math.min(100, parseInt(goalProg[1], 10)));
       const q = (goalProg[2] || '').trim().toLowerCase();
       const goals = db.goals.list();
-      const target = q ? goals.find(g => (g.title || '').toLowerCase().includes(q)) : goals[0];
-      if (!target) return { handled: true, domain: 'goals', mode: 'mutation', reply: 'No matching goal found.' };
+      const matches = q ? goals.filter(g => (g.title || '').toLowerCase().includes(q)) : goals;
+      if (matches.length > 1 && q) {
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          candidates: matches,
+          domain: 'goals',
+          mode: 'clarify',
+          reply: `Multiple goals match "${goalProg[2]}":\n${matches.map(g => `- \`${g.id}\`: **${g.title}**`).join('\n')}`
+        };
+      }
+      const target = matches[0];
+      if (!target) return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'goals', mode: 'clarify', reply: 'No matching goal found.' };
       db.goals.updateProgress(target.id, pct);
-      return { handled: true, domain: 'goals', mode: 'mutation', reply: `🎯 Updated **${target.title}** progress to **${pct}%**.` };
+      return { handled: true, status: 'handled', domain: 'goals', mode: 'mutation', reply: `🎯 Updated **${target.title}** progress to **${pct}%**.` };
     }
 
     // --- CALENDAR (03) ---
     const calAdd = raw.match(/^(?:add\s+(?:calendar\s+)?event|schedule\s+event)\s*:?\s+(.+)$/i);
     if (calAdd && db.calendar) {
       const txt = calAdd[1].trim();
-      const time = extractTime(txt) || '12:00';
-      const date = extractDate(txt) || todayIso();
+      if (hasAmbiguousDate(txt)) {
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          domain: 'calendar',
+          mode: 'clarify',
+          reply: `Date/time in "${txt}" is ambiguous. Specify \`today\`, \`tomorrow\`, or \`YYYY-MM-DD\` (e.g. \`add event ${txt} at 16:00 tomorrow\`).`
+        };
+      }
+      const time = extractTime(txt);
+      const date = extractDate(txt);
+      if (!date && !time) {
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          domain: 'calendar',
+          mode: 'clarify',
+          reply: `Please specify a date and time for event **${txt}** (for example: \`add event ${txt} at 16:00 today\`).`
+        };
+      }
+      const finalDate = date || todayIso();
+      const finalTime = time || '09:00';
       const title = txt.replace(/\bat\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/ig, '').replace(/\b(today|tomorrow|\d{4}-\d{2}-\d{2})\b/ig, '').trim() || txt;
-      const ev = db.calendar.add({ title, date, time, type: 'personal' });
-      emitTool(onToolCall, 'manage_calendar', { action: 'add', title, date, time }, { ok: true, result: ev });
-      return { handled: true, domain: 'calendar', mode: 'mutation', reply: `📅 Scheduled event: **${ev.title}** on **${date} at ${time}**.` };
+      const ev = db.calendar.add({ title, date: finalDate, time: finalTime, type: 'personal' });
+      emitTool(onToolCall, 'manage_calendar', { action: 'add', title, date: finalDate, time: finalTime }, { ok: true, result: ev });
+      return { handled: true, status: 'handled', domain: 'calendar', mode: 'mutation', reply: `📅 Scheduled event: **${ev.title}** on **${finalDate} at ${finalTime}**.` };
     }
 
     // --- TASKS (04) ---
-    const taskDone = raw.match(/^(?:done|complete|finish|mark\s+(?:task\s+)?done|check\s+off)\s+(?:task\s+)?(.+)$/i);
+    const taskDone = raw.match(/^(?:done|complete|finish|mark\s+(?:task\s+)?done|check\s+off)\s*(?:task\s+)?(.*)$/i);
     if (taskDone && db.tasks) {
-      const q = taskDone[1].trim();
-      const hit = db.tasks.list().find(t => String(t.id) === q || (t.title || '').toLowerCase().includes(q.toLowerCase()));
-      if (!hit) return { handled: true, domain: 'tasks', mode: 'mutation', reply: `No task matching "${q}" found.` };
+      const q = (taskDone[1] || '').trim();
+      if (!q) {
+        return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: 'Which task should I mark done? Include the task title or ID.' };
+      }
+      const matches = findTaskMatches(db, q);
+      if (!matches.length) {
+        return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: `No task matching "${q}" found.` };
+      }
+      if (matches.length > 1) {
+        const listText = matches.slice(0, 6).map(t => `- \`${t.id}\`: **${t.title}** (${t.status})`).join('\n');
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          candidates: matches,
+          domain: 'tasks',
+          mode: 'clarify',
+          reply: `Multiple tasks match "${q}":\n${listText}\nReply with \`done task <id>\` or a fuller title.`
+        };
+      }
+      const hit = matches[0];
       db.tasks.markDone(hit.id);
       emitTool(onToolCall, 'manage_tasks', { action: 'mark_done', id: hit.id }, { ok: true, result: hit });
-      return { handled: true, domain: 'tasks', mode: 'mutation', reply: `✅ Marked task done: **${hit.title}**.` };
+      return { handled: true, status: 'handled', domain: 'tasks', mode: 'mutation', reply: `✅ Marked task done: **${hit.title}**.` };
     }
-    const taskDel = raw.match(/^(?:delete|remove)\s+task\s+(.+)$/i);
+    const taskDel = raw.match(/^(?:delete|remove)\s+task\s*(.*)$/i);
     if (taskDel && db.tasks) {
-      const q = taskDel[1].trim();
-      const hit = db.tasks.list().find(t => String(t.id) === q || (t.title || '').toLowerCase().includes(q.toLowerCase()));
-      if (!hit) return { handled: true, domain: 'tasks', mode: 'mutation', reply: `No task matching "${q}" found.` };
+      const q = (taskDel[1] || '').trim();
+      if (!q) {
+        return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: 'Which task should I delete? Include the task title or ID.' };
+      }
+      const matches = findTaskMatches(db, q);
+      if (!matches.length) {
+        return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: `No task matching "${q}" found.` };
+      }
+      if (matches.length > 1) {
+        const listText = matches.slice(0, 6).map(t => `- \`${t.id}\`: **${t.title}** (${t.status})`).join('\n');
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          candidates: matches,
+          domain: 'tasks',
+          mode: 'clarify',
+          reply: `Multiple tasks match "${q}":\n${listText}\nSpecify the exact ID before deleting.`
+        };
+      }
+      const hit = matches[0];
+      const gate = gateDestructiveAction(`Delete task "${hit.title}" (id: ${hit.id})`, raw, effectiveOpts);
+      if (!gate.allowed) return gate.response;
       db.tasks.delete(hit.id);
-      return { handled: true, domain: 'tasks', mode: 'mutation', reply: `🗑️ Deleted task: **${hit.title}**.` };
+      return { handled: true, status: 'handled', domain: 'tasks', mode: 'mutation', reply: `🗑️ Deleted task: **${hit.title}**.` };
     }
-    const taskAdd = raw.match(/^(?:add\s+(?:a\s+)?task|create\s+(?:a\s+)?task|new\s+task|todo|remind\s+me\s+to)\s*:?\s+(.+)$/i);
+    const taskAdd = raw.match(/^(?:add\s+(?:a\s+)?(?:duplicate\s+)?task|create\s+(?:a\s+)?task|new\s+task|todo|remind\s+me\s+to)\s*:?\s*(.*)$/i);
     if (taskAdd && db.tasks) {
-      const txt = taskAdd[1].trim();
+      const allowDup = /\bduplicate\b/i.test(raw) || Boolean(effectiveOpts.allowDuplicate);
+      const txt = (taskAdd[1] || '').trim();
+      if (!txt) {
+        return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: 'Please enter a task title (e.g. `add task Review DBMS notes`).' };
+      }
+      if (hasAmbiguousDate(txt)) {
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          domain: 'tasks',
+          mode: 'clarify',
+          reply: `Date in "${txt}" is ambiguous. Specify \`today\`, \`tomorrow\`, or \`YYYY-MM-DD\`.`
+        };
+      }
+      const cleanTitle = txt.replace(/\b(today|tomorrow|\d{4}-\d{2}-\d{2})\b/ig, '').trim() || txt;
+      const existingDup = !allowDup && db.tasks.list('pending').find(t => (t.title || '').trim().toLowerCase() === cleanTitle.toLowerCase());
+      if (existingDup) {
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          candidates: [existingDup],
+          domain: 'tasks',
+          mode: 'clarify',
+          reply: `A pending task named **${existingDup.title}** already exists (id: \`${existingDup.id}\`). Say \`add duplicate task ${txt}\` if you intentionally want a second copy.`
+        };
+      }
       const deadline = extractDate(txt);
       const priority = /\b(urgent|high)\b/i.test(txt) ? 'high' : (/\blow\b/i.test(txt) ? 'low' : 'medium');
       const res = db.tasks.add({ title: txt, project: 'General', priority, ...(deadline ? { deadline } : {}) });
       emitTool(onToolCall, 'manage_tasks', { action: 'add', title: txt, priority, deadline }, { ok: true, result: res });
-      return { handled: true, domain: 'tasks', mode: 'mutation', reply: `✅ Added task: **${res.title}**${deadline ? ' (due ' + deadline + ')' : ''}.` };
+      return { handled: true, status: 'handled', domain: 'tasks', mode: 'mutation', reply: `✅ Added task: **${res.title}**${deadline ? ' (due ' + deadline + ')' : ''}.` };
+    }
+
+    // --- DESTRUCTIVE DELETES ACROSS OTHER DOMAINS (explicit confirmation gated) ---
+    const entityDel = raw.match(/^(?:delete|remove)\s+(goal|event|contact|note|doc|document|trip|book|movie|transaction)\s*:?\s+(.+)$/i);
+    if (entityDel) {
+      const kind = entityDel[1].toLowerCase();
+      const q = entityDel[2].trim().toLowerCase();
+      const map = {
+        goal: { domain: 'goals', list: () => db.goals.list(), label: x => x.title, del: x => db.goals.delete(x.id) },
+        event: { domain: 'calendar', list: () => db.calendar.list(), label: x => x.title, del: x => db.calendar.delete(x.id) },
+        contact: { domain: 'relationships', list: () => db.relationships.list(), label: x => x.name, del: x => db.relationships.delete(x.id) },
+        note: { domain: 'knowledge', list: () => db.knowledge.list(), label: x => x.title, del: x => db.knowledge.delete(x.id) },
+        doc: { domain: 'documents', list: () => db.documents.list(), label: x => x.name || x.title, del: x => db.documents.delete(x.id) },
+        document: { domain: 'documents', list: () => db.documents.list(), label: x => x.name || x.title, del: x => db.documents.delete(x.id) },
+        trip: { domain: 'travel', list: () => db.travel.list(), label: x => x.name, del: x => db.travel.delete(x.id) },
+        book: { domain: 'entertainment', list: () => db.entertainment.list(), label: x => x.title, del: x => db.entertainment.delete(x.id) },
+        movie: { domain: 'entertainment', list: () => db.entertainment.list(), label: x => x.title, del: x => db.entertainment.delete(x.id) },
+        transaction: { domain: 'finance', list: () => (db.finance.get().transactions || []), label: x => x.name, del: x => db.finance.deleteTransaction(x.id) }
+      }[kind];
+      if (map) {
+        const matches = (map.list() || []).filter(item => String(item.id) === entityDel[2].trim() || String(map.label(item) || '').toLowerCase().includes(q));
+        if (!matches.length) {
+          return { handled: true, status: 'needs_clarification', needsClarification: true, domain: map.domain, mode: 'clarify', reply: `No ${kind} matching "${entityDel[2].trim()}" found.` };
+        }
+        if (matches.length > 1) {
+          return {
+            handled: true,
+            status: 'needs_clarification',
+            needsClarification: true,
+            candidates: matches,
+            domain: map.domain,
+            mode: 'clarify',
+            reply: `Multiple ${kind}s match "${entityDel[2].trim()}":\n${matches.slice(0, 6).map(m => `- \`${m.id}\`: **${map.label(m)}**`).join('\n')}`
+          };
+        }
+        const target = matches[0];
+        const gate = gateDestructiveAction(`Delete ${kind} "${map.label(target)}"`, raw, effectiveOpts);
+        if (!gate.allowed) return gate.response;
+        map.del(target);
+        return { handled: true, status: 'handled', domain: map.domain, mode: 'mutation', reply: `🗑️ Deleted ${kind}: **${map.label(target)}**.` };
+      }
     }
 
     // --- USER / ANALYTICS (01 / 21) ---
@@ -1245,165 +1490,74 @@
       }
     }
 
-    // 9. ACTIVE-DOMAIN SCOPED FALLBACK (used when typing inside a specific domain page's input bar)
+    // 9. Strict non-guessing active-domain fallback (never invents missing values or arbitrary writes)
     if (activeDomain && ALL_24_DOMAINS.includes(activeDomain)) {
       return handleDomainScopedFallback(activeDomain, raw, db, onToolCall);
     }
 
-    return { handled: false, reason: 'unmatched' };
+    return { handled: false, status: 'unsupported', reason: 'unsupported' };
   }
 
   function handleDomainScopedFallback(domainId, raw, db, onToolCall) {
+    // Only accept explicit unambiguous numeric/status formats inside the domain bar — NEVER guess-and-write!
     switch (domainId) {
-      case 'tasks': {
-        const res = db.tasks.add({ title: raw.slice(0, 120), project: 'LifeOS', priority: 'medium' });
-        emitTool(onToolCall, 'manage_tasks', { action: 'add', title: res.title }, { ok: true, result: res });
-        return { handled: true, domain: 'tasks', mode: 'mutation', reply: `✅ Added task: **${res.title}**` };
-      }
-      case 'goals': {
-        const res = db.goals.add({ title: raw.slice(0, 120), category: 'Personal', target: '2026-12-31', progress: 0 });
-        return { handled: true, domain: 'goals', mode: 'mutation', reply: `🎯 Added goal: **${res.title}**` };
-      }
-      case 'calendar': {
-        const time = extractTime(raw) || '12:00';
-        const date = extractDate(raw) || todayIso();
-        const ev = db.calendar.add({ title: raw.slice(0, 100), date, time, type: 'personal' });
-        return { handled: true, domain: 'calendar', mode: 'mutation', reply: `📅 Scheduled **${ev.title}** (${date} ${time}).` };
-      }
-      case 'study': {
-        const dur = extractDurationMinutes(raw);
-        if (dur && typeof db.study.logSession === 'function') {
-          db.study.logSession({ subject: raw, duration: dur, topic: raw });
-          return { handled: true, domain: 'study', mode: 'mutation', reply: `📚 Logged **${dur}m** study session.` };
-        }
-        const s = db.study.addSubject({ name: raw.slice(0, 100), code: 'STUDY', progress: 0 });
-        return { handled: true, domain: 'study', mode: 'mutation', reply: `📚 Added subject **${s.name}**.` };
-      }
-      case 'fitness': {
-        const dur = extractDurationMinutes(raw) || 45;
-        const w = db.fitness.logWorkout({ name: raw.slice(0, 80), duration: dur, calories: 420 });
-        return { handled: true, domain: 'fitness', mode: 'mutation', reply: `🏋️ Logged workout **${w.name}** (${dur}m).` };
-      }
-      case 'nutrition': {
-        const calM = raw.match(/(\d+)\s*(?:kcal|cal)/i);
-        const proM = raw.match(/(\d+)\s*g/i);
-        const m = db.nutrition.logMeal({
-          name: raw.slice(0, 80),
-          calories: calM ? parseInt(calM[1], 10) : 350,
-          protein: proM ? parseInt(proM[1], 10) : 20,
-          time: timeNowHHMM()
-        });
-        return { handled: true, domain: 'nutrition', mode: 'mutation', reply: `🥗 Logged meal **${m.name}** (${m.calories} kcal).` };
-      }
       case 'finance': {
         const amt = extractAmount(raw);
-        if (amt !== null) {
+        const label = raw.replace(/(?:₹|rs\.?|inr)?\s*[+-]?\d+(?:[.,]\d+)?\s*k?/ig, '').trim();
+        if (amt !== null && amt !== 0 && label) {
           const isIncome = /\b(income|salary|received|refund|bonus|earned)\b/i.test(raw) || raw.trim().startsWith('+');
           const signed = isIncome ? Math.abs(amt) : -Math.abs(amt);
-          const name = raw.replace(/(?:₹|rs\.?|inr)?\s*[+-]?\d+(?:[.,]\d+)?\s*k?/ig, '').trim() || (isIncome ? 'Income' : 'Expense');
-          db.finance.addTransaction({ name, amount: signed, category: isIncome ? 'Income' : 'General' });
-          return { handled: true, domain: 'finance', mode: 'mutation', reply: `💳 Added **${name}** (${signed >= 0 ? '+' : '-'}₹${Math.abs(signed).toLocaleString()}).` };
+          db.finance.addTransaction({ name: label, amount: signed, category: isIncome ? 'Income' : 'General' });
+          return { handled: true, status: 'handled', domain: 'finance', mode: 'mutation', reply: `💳 Added **${label}** (${signed >= 0 ? '+' : '-'}₹${Math.abs(signed).toLocaleString()}).` };
         }
-        return { handled: true, domain: 'finance', mode: 'read', reply: readDomainData('finance') };
+        return {
+          handled: false,
+          status: amt !== null ? 'needs_clarification' : 'unsupported',
+          reason: amt !== null ? 'needs_clarification' : 'unsupported',
+          reply: amt !== null ? 'Please include what the transaction was for (e.g. `spent 250 on Coffee`).' : undefined
+        };
       }
       case 'wellbeing': {
-        const numM = raw.match(/\b([1-5])\b/);
-        if (numM) {
-          const score = parseInt(numM[1], 10);
+        if (/^[1-5]$/.test(raw.trim())) {
+          const score = parseInt(raw.trim(), 10);
           db.wellbeing.setMood(score);
-          return { handled: true, domain: 'wellbeing', mode: 'mutation', reply: `🧘 Logged mood **${score}/5**.` };
+          return { handled: true, status: 'handled', domain: 'wellbeing', mode: 'mutation', reply: `🧘 Logged mood **${score}/5**.` };
         }
-        db.wellbeing.logBreak({ type: raw.slice(0, 80), duration: extractDurationMinutes(raw) || 10, time: timeNowHHMM() });
-        return { handled: true, domain: 'wellbeing', mode: 'mutation', reply: `🧘 Logged wellbeing entry: **${raw.slice(0, 80)}**.` };
-      }
-      case 'shopping': {
-        db.shopping.addDmartItem({ item: raw.slice(0, 80), category: 'Groceries', qty: '1 unit' });
-        return { handled: true, domain: 'shopping', mode: 'mutation', reply: `🛒 Added **${raw.slice(0, 80)}** to shopping list.` };
-      }
-      case 'relationships': {
-        const hit = db.relationships.list().find(r => (r.name || '').toLowerCase() === raw.toLowerCase());
-        if (hit) {
-          db.relationships.markContacted(hit.id);
-          return { handled: true, domain: 'relationships', mode: 'mutation', reply: `📞 Marked **${hit.name}** contacted today.` };
-        }
-        const res = db.relationships.add({ name: raw.slice(0, 60), category: 'Friend', emoji: '👤' });
-        return { handled: true, domain: 'relationships', mode: 'mutation', reply: `👥 Added contact **${res.name}**.` };
-      }
-      case 'home-module': {
-        if (typeof db.homeModule.addChore === 'function') db.homeModule.addChore({ task: raw.slice(0, 80), room: 'Home', frequency: 'Weekly', status: 'pending' });
-        else db.homeModule.updateChore(raw.slice(0, 80), { status: 'pending' });
-        return { handled: true, domain: 'home-module', mode: 'mutation', reply: `🏡 Added home chore **${raw.slice(0, 80)}**.` };
+        return { handled: false, status: 'unsupported', reason: 'unsupported' };
       }
       case 'vehicle': {
-        const num = extractAmount(raw);
-        if (num && num >= 500) {
-          db.vehicle.update({ odometer: Math.round(num) });
-          return { handled: true, domain: 'vehicle', mode: 'mutation', reply: `🏍️ Updated odometer to **${Math.round(num)} km**.` };
+        if (/^\d{3,6}\s*(?:km)?$/i.test(raw.trim())) {
+          const num = parseInt(raw.trim(), 10);
+          db.vehicle.update({ odometer: num });
+          return { handled: true, status: 'handled', domain: 'vehicle', mode: 'mutation', reply: `🏍️ Updated odometer to **${num.toLocaleString()} km**.` };
         }
-        return { handled: true, domain: 'vehicle', mode: 'read', reply: readDomainData('vehicle') };
-      }
-      case 'travel': {
-        const t = db.travel.list()[0];
-        if (!t) {
-          const trip = db.travel.addTrip({ name: raw.slice(0, 80), dates: 'Upcoming' });
-          return { handled: true, domain: 'travel', mode: 'mutation', reply: `✈️ Created trip **${trip.name}**.` };
-        }
-        if (typeof db.travel.togglePacking === 'function') db.travel.togglePacking(t.name, raw.slice(0, 80));
-        return { handled: true, domain: 'travel', mode: 'mutation', reply: `🎒 Added packing item **${raw.slice(0, 80)}** to **${t.name}**.` };
-      }
-      case 'entertainment': {
-        const item = db.entertainment.add({ title: raw.slice(0, 80), type: 'book', progress: 0 });
-        return { handled: true, domain: 'entertainment', mode: 'mutation', reply: `🎭 Added **${item.title}** to Entertainment.` };
-      }
-      case 'documents': {
-        const d = db.documents.add({ name: raw.slice(0, 80), title: raw.slice(0, 80), category: 'General', expires: '2028-01-01' });
-        return { handled: true, domain: 'documents', mode: 'mutation', reply: `📁 Added **${d.name}** to Document Vault.` };
-      }
-      case 'knowledge': {
-        const colonIdx = raw.indexOf(':');
-        const title = colonIdx > 0 ? raw.slice(0, colonIdx).trim() : raw.slice(0, 80);
-        const preview = colonIdx > 0 ? raw.slice(colonIdx + 1).trim() : 'Captured locally in Knowledge Base.';
-        const n = db.knowledge.add({ title, preview, content: preview, tags: ['quick'] });
-        return { handled: true, domain: 'knowledge', mode: 'mutation', reply: `💡 Saved note **${n.title}**.` };
+        return { handled: false, status: 'unsupported', reason: 'unsupported' };
       }
       case 'routines': {
-        const existing = db.routines.markDone('morning', raw) || db.routines.markDone('night', raw);
-        if (existing) {
-          return { handled: true, domain: 'routines', mode: 'mutation', reply: `🌅 Checked off routine step **${existing.task}**.` };
+        const listM = (db.routines.get().morning || []).filter(s => (s.task || '').toLowerCase().includes(raw.toLowerCase()));
+        const listN = (db.routines.get().night || []).filter(s => (s.task || '').toLowerCase().includes(raw.toLowerCase()));
+        if (listM.length === 1 && listN.length === 0) {
+          const done = db.routines.markDone('morning', listM[0].task);
+          return { handled: true, status: 'handled', domain: 'routines', mode: 'mutation', reply: `🌅 Checked off routine step **${done.task}**.` };
         }
-        db.routines.addStep('morning', { task: raw.slice(0, 80) });
-        return { handled: true, domain: 'routines', mode: 'mutation', reply: `🌅 Added morning routine step **${raw.slice(0, 80)}**.` };
-      }
-      case 'digital-life': {
-        const amount = extractAmount(raw) || 299;
-        const name = raw.replace(/(?:₹|rs\.?|inr)?\s*\d+(?:[.,]\d+)?\s*k?/ig, '').trim() || raw.slice(0, 60);
-        db.digitalLife.addSubscription({ name, amount, period: 'Monthly', status: 'active' });
-        return { handled: true, domain: 'digital-life', mode: 'mutation', reply: `💻 Added subscription **${name}** (₹${amount}/mo).` };
-      }
-      case 'home': {
-        const res = db.tasks.add({ title: raw.slice(0, 120), project: 'Priority', priority: 'high' });
-        return { handled: true, domain: 'home', mode: 'mutation', reply: `⚡ Added high-priority item **${res.title}**.` };
-      }
-      case 'tadashi': {
-        if (globalScope.Memory && typeof globalScope.Memory.add === 'function') {
-          globalScope.Memory.add('fact', raw, 'user_local');
+        if (listN.length === 1 && listM.length === 0) {
+          const done = db.routines.markDone('night', listN[0].task);
+          return { handled: true, status: 'handled', domain: 'routines', mode: 'mutation', reply: `🌙 Checked off routine step **${done.task}**.` };
         }
-        return { handled: true, domain: 'tadashi', mode: 'mutation', reply: `🧠 Saved to TADASHI Memory: **${raw}**` };
+        return { handled: false, status: 'unsupported', reason: 'unsupported' };
       }
-      case 'connect': {
-        if (globalScope.SyncEngine && typeof globalScope.SyncEngine.pushConnectTranscript === 'function') {
-          globalScope.SyncEngine.pushConnectTranscript(raw, { isFinal: true });
-          return { handled: true, domain: 'connect', mode: 'mutation', reply: `🔗 Sent note to Connect bridge: "${raw}"` };
-        }
-        return { handled: true, domain: 'connect', mode: 'read', reply: readDomainData('connect') };
-      }
-      case 'analytics':
-      case 'settings':
-      case 'updates':
-        return { handled: true, domain: domainId, mode: 'read', reply: readDomainData(domainId) };
       default:
-        return { handled: false };
+        return { handled: false, status: 'unsupported', reason: 'unsupported' };
     }
+  }
+
+  function tryHandleWithStatus(rawMessage, options = {}) {
+    const res = tryHandle(rawMessage, options);
+    if (!res || typeof res !== 'object') return { handled: false, status: 'unsupported' };
+    if (!res.status) {
+      res.status = res.handled ? 'handled' : (res.reason === 'generative_or_complex' ? 'ask_ai_recommended' : 'unsupported');
+    }
+    return res;
   }
 
   const LocalCommandEngine = {
@@ -1412,7 +1566,7 @@
     isGenerativeOrComplex,
     readDomainData,
     exportData,
-    tryHandle
+    tryHandle: tryHandleWithStatus
   };
 
   globalScope.LocalCommandEngine = LocalCommandEngine;

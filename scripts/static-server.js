@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const { proxyConnectorRequest, listConfiguredConnectorSecrets } = require('../server/src/connectors');
 const { PCExecutionService } = require('../server/src/agent/pc-execution-service');
 const { MasterStore } = require('../server/src/db/master-store');
@@ -33,6 +34,159 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
   '.woff': 'font/woff'
 };
+
+function maskSecret(key) {
+  const s = String(key || '').trim();
+  if (!s) return '';
+  if (s.length <= 10) return '****';
+  return `${s.slice(0, 6)}...${s.slice(-4)}`;
+}
+
+function dpapiProtect(plaintext) {
+  const text = String(plaintext || '');
+  if (!text) return '';
+  if (process.platform !== 'win32') {
+    return `plain:${Buffer.from(text, 'utf8').toString('base64')}`;
+  }
+  const b64In = Buffer.from(text, 'utf8').toString('base64');
+  const script = [
+    'Add-Type -AssemblyName System.Security',
+    `$bytes = [Convert]::FromBase64String('${b64In}')`,
+    '$enc = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
+    '[Convert]::ToBase64String($enc)'
+  ].join('; ');
+  const encCmd = Buffer.from(script, 'utf16le').toString('base64');
+  const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encCmd], { encoding: 'utf8' }).trim();
+  return `dpapi:${out}`;
+}
+
+function dpapiUnprotect(cipher) {
+  const raw = String(cipher || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('plain:')) {
+    return Buffer.from(raw.slice(6), 'base64').toString('utf8');
+  }
+  if (!raw.startsWith('dpapi:')) return '';
+  const b64In = raw.slice(6);
+  if (!/^[A-Za-z0-9+/=]+$/.test(b64In)) return '';
+  const script = [
+    'Add-Type -AssemblyName System.Security',
+    `$bytes = [Convert]::FromBase64String('${b64In}')`,
+    '$dec = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
+    '[System.Text.Encoding]::UTF8.GetString($dec)'
+  ].join('; ');
+  const encCmd = Buffer.from(script, 'utf16le').toString('base64');
+  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encCmd], { encoding: 'utf8' });
+}
+
+function createCredentialVault(dataDir, rootDir, options = {}) {
+  const credFile = options.credFile || path.join(dataDir, 'tadashi-credentials.vault.json');
+  let _cache = null;
+
+  function loadRawVault() {
+    if (_cache) return _cache;
+    let fileObj = { provider: 'gemini', model: 'gemini-2.5-flash-lite', keys: {} };
+    try {
+      if (fs.existsSync(credFile)) {
+        const parsed = JSON.parse(fs.readFileSync(credFile, 'utf8'));
+        if (parsed && typeof parsed === 'object') {
+          fileObj = {
+            provider: parsed.provider || 'gemini',
+            model: parsed.model || 'gemini-2.5-flash-lite',
+            keys: parsed.keys && typeof parsed.keys === 'object' ? parsed.keys : {}
+          };
+        }
+      }
+    } catch (_) {}
+    const decrypted = {};
+    for (const [prov, cipher] of Object.entries(fileObj.keys)) {
+      try {
+        const val = dpapiUnprotect(cipher);
+        if (val) decrypted[prov] = val;
+      } catch (_) {}
+    }
+    _cache = { provider: fileObj.provider, model: fileObj.model, decrypted };
+    return _cache;
+  }
+
+  function persistVault(state) {
+    fs.mkdirSync(path.dirname(credFile), { recursive: true });
+    const encryptedKeys = {};
+    for (const [prov, plain] of Object.entries(state.decrypted || {})) {
+      if (plain) encryptedKeys[prov] = dpapiProtect(plain);
+    }
+    const payload = {
+      version: 1,
+      protection: process.platform === 'win32' ? 'dpapi-current-user' : 'local-0600',
+      updatedAt: new Date().toISOString(),
+      provider: state.provider || 'gemini',
+      model: state.model || 'gemini-2.5-flash-lite',
+      keys: encryptedKeys
+    };
+    const tmp = `${credFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, credFile);
+  }
+
+  function getEnvGeminiKey() {
+    if (options.disableEnv) return '';
+    let geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!geminiKey) {
+      try {
+        const envPath = options.envFile || path.join(rootDir, '.env');
+        if (envPath && fs.existsSync(envPath)) {
+          const envText = fs.readFileSync(envPath, 'utf8');
+          const m = envText.match(/^\s*GEMINI_API_KEY\s*=\s*([^\r\n#]+)/m);
+          if (m) geminiKey = m[1].trim().replace(/^["']|["']$/g, '');
+        }
+      } catch (_) {}
+    }
+    return geminiKey;
+  }
+
+  return {
+    getGeminiKey() {
+      const state = loadRawVault();
+      if (state.decrypted.gemini) return state.decrypted.gemini;
+      return getEnvGeminiKey();
+    },
+    getKey(provider = 'gemini') {
+      const state = loadRawVault();
+      if (state.decrypted[provider]) return state.decrypted[provider];
+      if (provider === 'gemini') return getEnvGeminiKey();
+      return '';
+    },
+    getPublicSummary() {
+      const state = loadRawVault();
+      const key = this.getGeminiKey();
+      const source = state.decrypted.gemini ? 'dpapi_vault' : (getEnvGeminiKey() ? 'env' : 'none');
+      return {
+        provider: state.provider || 'gemini',
+        model: state.model || 'gemini-2.5-flash-lite',
+        hasKey: Boolean(key),
+        maskedKey: key ? maskSecret(key) : '',
+        source
+      };
+    },
+    save({ provider, model, key } = {}) {
+      const state = loadRawVault();
+      if (provider && /^[a-z0-9_-]{2,24}$/i.test(provider)) state.provider = provider;
+      if (model && /^[a-zA-Z0-9._:/-]{2,80}$/.test(model)) state.model = model;
+      if (typeof key === 'string' && key.trim()) {
+        const target = (provider && /^[a-z0-9_-]{2,24}$/i.test(provider)) ? provider : (state.provider || 'gemini');
+        state.decrypted[target] = key.trim();
+      }
+      persistVault(state);
+      return this.getPublicSummary();
+    },
+    clearKey(provider = 'gemini') {
+      const state = loadRawVault();
+      delete state.decrypted[provider];
+      persistVault(state);
+      return this.getPublicSummary();
+    }
+  };
+}
 
 function readServerGeminiKey(rootDir = ROOT) {
   let geminiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -194,6 +348,8 @@ function createServerHandler(options = {}) {
     approvedWorkspaceRoot: options.approvedWorkspaceRoot || rootDir
   });
   const connectHub = options.connectHub || createConnectHub();
+  const credVault = options.credVault || createCredentialVault(dataDir, rootDir, options);
+  let lastBackupAt = 0;
   let gatewayInstance = null;
 
   function getLanAddresses(gwPort = 3443, tlsEnabled = false) {
@@ -283,11 +439,15 @@ function createServerHandler(options = {}) {
 
     // Same-origin loopback session token bootstrap (never returns secret keys)
     if (req.method === 'GET' && pathname === '/api/local-session') {
-      const hasServerGeminiKey = Boolean(readServerGeminiKey(rootDir));
+      const credSummary = credVault.getPublicSummary();
       return sendJson(res, 200, {
         ok: true,
         localToken: localSessionToken,
-        hasServerGeminiKey
+        hasServerGeminiKey: credSummary.hasKey,
+        savedProvider: credSummary.provider,
+        savedModel: credSummary.model,
+        maskedGeminiKey: credSummary.maskedKey,
+        credentialSource: credSummary.source
       }, allowedOrigin);
     }
 
@@ -298,35 +458,97 @@ function createServerHandler(options = {}) {
       }
     }
 
+    // Protected Credential Metadata & DPAPI Vault (never exposes raw API keys)
+    if (pathname === '/api/ai/credentials') {
+      if (req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, ...credVault.getPublicSummary() }, allowedOrigin);
+      }
+      if (req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req, 64 * 1024);
+          const summary = credVault.save({
+            provider: body.provider,
+            model: body.model,
+            key: body.key
+          });
+          return sendJson(res, 200, { ok: true, ...summary }, allowedOrigin);
+        } catch (err) {
+          return sendJson(res, err.status || 400, { ok: false, error: err.message }, allowedOrigin);
+        }
+      }
+      if (req.method === 'DELETE') {
+        try {
+          const prov = parsedUrl.searchParams.get('provider') || 'gemini';
+          const summary = credVault.clearKey(prov);
+          return sendJson(res, 200, { ok: true, ...summary }, allowedOrigin);
+        } catch (err) {
+          return sendJson(res, err.status || 400, { ok: false, error: err.message }, allowedOrigin);
+        }
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' }, allowedOrigin);
+    }
+
     // Server-side authenticated Gemini proxy (keeps GEMINI_API_KEY out of browser JS)
-    if (req.method === 'POST' && pathname === '/api/ai/gemini-proxy') {
-      const geminiKey = readServerGeminiKey(rootDir);
+    if (req.method === 'POST' && (pathname === '/api/ai/gemini-proxy' || pathname === '/api/ai/gemini-stream')) {
+      const isStream = pathname === '/api/ai/gemini-stream';
+      const geminiKey = credVault.getGeminiKey();
       if (!geminiKey) {
-        return sendJson(res, 503, { ok: false, error: 'Server GEMINI_API_KEY is not configured in .env.' }, allowedOrigin);
+        return sendJson(res, 503, { ok: false, error: 'Gemini API key is not configured on this PC yet.' }, allowedOrigin);
       }
       try {
         const body = await readJsonBody(req, 2 * 1024 * 1024);
-        const cleanModel = String(body.model || 'gemini-flash-lite-latest').trim().replace(/^models\//, '');
+        const cleanModel = String(body.model || 'gemini-2.5-flash-lite').trim().replace(/^models\//, '');
         if (!/^[a-zA-Z0-9._-]{2,64}$/.test(cleanModel)) {
           return sendJson(res, 400, { ok: false, error: 'Invalid Gemini model identifier.' }, allowedOrigin);
         }
         const upstreamBody = body.payload && typeof body.payload === 'object' ? body.payload : {};
-        const upstreamRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': geminiKey
-            },
-            body: JSON.stringify(upstreamBody)
+        const abortCtrl = new AbortController();
+        req.on('close', () => {
+          if (!res.writableEnded) abortCtrl.abort();
+        });
+        const upstreamUrl = isStream
+          ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
+        const upstreamRes = await fetch(upstreamUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiKey
+          },
+          body: JSON.stringify(upstreamBody),
+          signal: abortCtrl.signal
+        });
+
+        if (isStream && upstreamRes.ok && upstreamRes.body) {
+          applySecurityHeaders(res, allowedOrigin);
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Connection': 'keep-alive'
+          });
+          const reader = upstreamRes.body.getReader();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done || res.destroyed || res.writableEnded) break;
+              res.write(Buffer.from(value));
+            }
+          } finally {
+            try { reader.releaseLock(); } catch (_) {}
+            if (!res.writableEnded) res.end();
           }
-        );
+          return;
+        }
+
         const text = await upstreamRes.text();
         let json;
         try { json = JSON.parse(text); } catch (e) { json = { rawText: text }; }
         return sendJson(res, upstreamRes.status, json, allowedOrigin);
       } catch (err) {
+        if (err && err.name === 'AbortError') {
+          if (!res.writableEnded) res.end();
+          return;
+        }
         return sendJson(res, err.status || 502, { ok: false, error: err.message || 'Gemini proxy failed.' }, allowedOrigin);
       }
     }
@@ -588,12 +810,16 @@ function createServerHandler(options = {}) {
 
           const meta = masterStore.saveFullSnapshot(parsed);
 
-          fs.mkdirSync(dataDir, { recursive: true });
-          rotateAndWriteBackup(dataDir, backupDir, localDbFile);
+          await fs.promises.mkdir(dataDir, { recursive: true });
+          const nowMs = Date.now();
+          if (nowMs - lastBackupAt > 60000) {
+            const backed = rotateAndWriteBackup(dataDir, backupDir, localDbFile);
+            if (backed) lastBackupAt = nowMs;
+          }
 
           const tmpFile = `${localDbFile}.tmp`;
-          fs.writeFileSync(tmpFile, JSON.stringify(parsed, null, 2), { encoding: 'utf8', mode: 0o600 });
-          fs.renameSync(tmpFile, localDbFile);
+          await fs.promises.writeFile(tmpFile, JSON.stringify(parsed), { encoding: 'utf8', mode: 0o600 });
+          await fs.promises.rename(tmpFile, localDbFile);
           return sendJson(res, 200, { ok: true, savedAt: parsed.updatedAt || new Date().toISOString(), serverSeq: meta.serverSeq }, allowedOrigin);
         } catch (err) {
           return sendJson(res, err.status || 500, { ok: false, error: err.message }, allowedOrigin);

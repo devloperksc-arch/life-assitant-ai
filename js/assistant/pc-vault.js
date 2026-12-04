@@ -40,7 +40,7 @@
           return _localTokenCache;
         }
       }
-    } catch (e) {}
+    } catch (e) { }
     return '';
   }
 
@@ -114,12 +114,13 @@
 
   function _buildSnapshot() {
     const updatedAt = Number(localStorage.getItem(UPDATED_AT_KEY)) || Date.now();
+    const rawDb = (typeof window.DB !== 'undefined')
+      ? (typeof window.DB.getRawState === 'function' ? window.DB.getRawState() : (typeof window.DB.getAll === 'function' ? window.DB.getAll() : null))
+      : _safeReadJson('tadashi_lifeos_db', null);
     return {
       version: 1,
       updatedAt,
-      lifeosDb: (typeof window.DB !== 'undefined' && typeof window.DB.getAll === 'function')
-        ? window.DB.getAll()
-        : _safeReadJson('tadashi_lifeos_db', null),
+      lifeosDb: rawDb,
       memories: _safeReadJson('tadashi_user_memories', []),
       connectors: _safeReadJson('tadashi_connectors_v1', []),
       chatHistory: _safeReadJson('tadashi_chat_history', [])
@@ -144,7 +145,7 @@
         _status.diskDbReady = true;
         return true;
       }
-    } catch (e) {}
+    } catch (e) { }
     return false;
   }
 
@@ -163,7 +164,7 @@
         _status.diskDbReady = true;
         return data.exists ? data.snapshot : null;
       }
-    } catch (e) {}
+    } catch (e) { }
     return null;
   }
 
@@ -192,10 +193,10 @@
       try {
         window.chatHistory = _safeReadJson('tadashi_chat_history', []);
         window.restoreChatFeedUI();
-      } catch (e) {}
+      } catch (e) { }
     }
     if (typeof window.renderDomainPage === 'function' && window.currentDomainId) {
-      try { window.renderDomainPage(window.currentDomainId); } catch (e) {}
+      try { window.renderDomainPage(window.currentDomainId); } catch (e) { }
     }
     _status.lastRestoredFrom = sourceName;
     return true;
@@ -239,14 +240,15 @@
         _readFromDisk()
       ]);
 
-      // Pick the newest snapshot among disk, IndexedDB, and localStorage
+      // Pick the newest snapshot among disk, IndexedDB, and localStorage.
+      // When localUpdatedAt === 0 (fresh profile or cleared browser cache), NEVER overwrite existing PC disk DB!
       let best = null;
       let bestSource = null;
-      if (diskSnap && Number(diskSnap.updatedAt || 0) > localUpdatedAt) {
+      if (diskSnap && diskSnap.lifeosDb && (localUpdatedAt === 0 || Number(diskSnap.updatedAt || 0) > localUpdatedAt)) {
         best = diskSnap;
         bestSource = 'PC Disk DB (data/tadashi-pc-db.json)';
       }
-      if (idbSnap && Number(idbSnap.updatedAt || 0) > Math.max(localUpdatedAt, best ? Number(best.updatedAt || 0) : 0)) {
+      if (idbSnap && idbSnap.lifeosDb && (Number(idbSnap.updatedAt || 0) > Math.max(localUpdatedAt, best ? Number(best.updatedAt || 0) : 0))) {
         best = idbSnap;
         bestSource = 'Dedicated IndexedDB';
       }

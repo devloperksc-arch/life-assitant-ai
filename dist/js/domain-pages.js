@@ -263,29 +263,37 @@
         </div>
 
         <!-- AI / Local Command Form -->
-        <div class="flex items-center gap-2">
-          <div class="relative flex-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative flex-1 min-w-[200px]">
             <span class="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-primary-container text-[18px]">chat</span>
-            <input type="text" id="domain-ai-prompt-${domainId}" placeholder="Add/read data locally (zero API) or ask AI to reschedule/plan..." 
+            <input type="text" id="domain-ai-prompt-${domainId}" placeholder="Local command (add/show/done/undo — zero API) or use Ask AI to plan..." 
                    class="w-full bg-surface-container-lowest/80 border border-outline-variant/30 focus:border-primary-container rounded-xl pl-10 pr-4 py-3 text-xs text-white placeholder:text-outline/50 font-mono outline-none transition-colors"
-                   onkeydown="if(event.key==='Enter') executeDomainAIPrompt('${domainId}')" />
+                   onkeydown="if(event.key==='Enter') executeDomainAIPrompt('${domainId}', { allowAI: false })" />
           </div>
-          <button onclick="executeDomainAIPrompt('${domainId}')" class="px-5 py-3 rounded-xl bg-gradient-to-r from-primary-container to-surface-tint text-surface-container-lowest font-mono text-xs font-bold cyan-glow hover:opacity-95 active:scale-95 transition-all flex items-center gap-1.5 shrink-0">
-            <span>Execute</span>
-            <span class="material-symbols-outlined text-[16px]">send</span>
+          <button onclick="executeDomainAIPrompt('${domainId}', { allowAI: false })" class="px-4 py-3 rounded-xl bg-gradient-to-r from-primary-container to-surface-tint text-surface-container-lowest font-mono text-xs font-bold cyan-glow hover:opacity-95 active:scale-95 transition-all flex items-center gap-1.5 shrink-0">
+            <span>Run Local</span>
+            <span class="material-symbols-outlined text-[16px]">bolt</span>
+          </button>
+          <button onclick="executeDomainAIPrompt('${domainId}', { allowAI: true })" class="px-4 py-3 rounded-xl bg-secondary-container/40 hover:bg-secondary-container/60 text-secondary border border-secondary/40 font-mono text-xs font-bold active:scale-95 transition-all flex items-center gap-1.5 shrink-0">
+            <span>Ask AI</span>
+            <span class="material-symbols-outlined text-[16px]">auto_awesome</span>
+          </button>
+          <button id="domain-ai-stop-${domainId}" onclick="stopDomainAIPrompt('${domainId}')" class="hidden px-3 py-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/40 font-mono text-xs font-bold active:scale-95 transition-all flex items-center gap-1 shrink-0">
+            <span class="material-symbols-outlined text-[16px]">stop_circle</span>
+            <span>Stop</span>
           </button>
         </div>
         <div id="domain-ai-output-${domainId}" class="${(_domainOutputCache && _domainOutputCache[domainId]) ? '' : 'hidden '}mt-3 p-3.5 rounded-xl bg-surface-container-lowest/90 border border-primary-container/25 text-xs font-mono text-on-surface whitespace-pre-wrap break-words">${(_domainOutputCache && _domainOutputCache[domainId]) ? Utils.escapeHtml(_domainOutputCache[domainId]) : ''}</div>
       </div>
     `;
 
-    // Render into the active viewport container so element IDs stay unique across desktop & mobile DOMs
+    // Render strictly into the active visible container; avoid mutating inactive tree unless needed
     const isMobileViewport = (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 1024);
     if (isMobileViewport && mobileContainer) {
-      if (container) container.innerHTML = '';
+      if (container && container.childElementCount > 0) container.innerHTML = '';
       mobileContainer.innerHTML = renderedHtml;
     } else if (container) {
-      if (mobileContainer) mobileContainer.innerHTML = '';
+      if (mobileContainer && mobileContainer.childElementCount > 0) mobileContainer.innerHTML = '';
       container.innerHTML = renderedHtml;
     } else if (mobileContainer) {
       mobileContainer.innerHTML = renderedHtml;
@@ -541,15 +549,16 @@
     `).join('');
   }
 
-  // Execute AI action from quick button
+  // Execute AI action from quick button (explicitly allowed as Ask AI when generative)
   window.executeDomainAIAction = function (domainId, encodedPrompt) {
     const prompt = decodeURIComponent(encodedPrompt);
     const inputEl = document.getElementById(`domain-ai-prompt-${domainId}`);
     if (inputEl) inputEl.value = prompt;
-    executeDomainAIPrompt(domainId);
+    executeDomainAIPrompt(domainId, { allowAI: true });
   };
 
   const _domainOutputCache = {};
+  const _domainAbortControllers = {};
 
   function _setDomainOutput(domainId, text) {
     _domainOutputCache[domainId] = text || '';
@@ -565,8 +574,18 @@
     }
   }
 
-  // Execute prompt typed into input (Local deterministic first; AI strictly for generative/complex)
-  window.executeDomainAIPrompt = async function (domainId) {
+  window.stopDomainAIPrompt = function (domainId) {
+    const ctrl = _domainAbortControllers[domainId];
+    if (ctrl) {
+      try { ctrl.abort(); } catch (_) {}
+      delete _domainAbortControllers[domainId];
+    }
+    const stopBtn = document.getElementById(`domain-ai-stop-${domainId}`);
+    if (stopBtn) stopBtn.classList.add('hidden');
+  };
+
+  // Execute prompt typed into input (Local deterministic first; Gemini strictly on explicit Ask AI)
+  window.executeDomainAIPrompt = async function (domainId, options = {}) {
     const inputEl = document.getElementById(`domain-ai-prompt-${domainId}`);
     if (!inputEl) return;
     const prompt = inputEl.value.trim();
@@ -575,9 +594,17 @@
       return;
     }
 
+    const allowAI = Boolean(options && options.allowAI);
     const localEngine = window.LocalCommandEngine;
     if (localEngine && typeof localEngine.tryHandle === 'function') {
-      const localRes = localEngine.tryHandle(prompt, { activeDomainId: domainId });
+      const localRes = localEngine.tryHandle(prompt, {
+        activeDomainId: domainId,
+        onConfirmationRequest: (req) => {
+          return typeof window.confirm === 'function'
+            ? window.confirm(`Confirm destructive action?\n\n${req.action || req.command}\n\nClick Cancel to leave data unchanged.`)
+            : false;
+        }
+      });
       if (localRes && localRes.handled) {
         _setDomainOutput(domainId, localRes.reply || 'Done.');
         inputEl.value = '';
@@ -585,43 +612,80 @@
           window.Voice.speak(String(localRes.reply || '').replace(/[*#`_]/g, '').slice(0, 120));
         }
         if (typeof window.showToast === 'function') {
-          window.showToast(`⚡ Local update on ${domainId} (no API call)`);
+          const toastMsg = localRes.status === 'cancelled'
+            ? 'Action cancelled. Data left unchanged.'
+            : (localRes.needsClarification ? 'Please clarify before saving.' : `⚡ Local action on ${domainId}`);
+          window.showToast(toastMsg);
         }
-        renderDomainPage(domainId);
+        if (localRes.mode === 'mutation') renderDomainPage(domainId);
+        return;
+      }
+
+      if (!allowAI) {
+        _setDomainOutput(
+          domainId,
+          localRes && localRes.status === 'ask_ai_recommended'
+            ? `This request requires AI reasoning ("${prompt}"). Click Ask AI to run it with Gemini.`
+            : `Unsupported local command: "${prompt}". Try \`add task ...\`, \`done task ...\`, \`show ${domainId}\`, or click Ask AI.`
+        );
         return;
       }
     }
 
-    if (typeof window.showToast === 'function') {
-      window.showToast(`🧠 Generative AI processing: "${prompt.slice(0, 35)}..."`);
-    }
+    if (!allowAI) return;
+
+    window.stopDomainAIPrompt(domainId);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (controller) _domainAbortControllers[domainId] = controller;
+    const stopBtn = document.getElementById(`domain-ai-stop-${domainId}`);
+    if (stopBtn) stopBtn.classList.remove('hidden');
+
+    _setDomainOutput(domainId, 'Connecting to Gemini...');
 
     try {
       if (window.AI && typeof window.AI.chat === 'function') {
-        const reply = await window.AI.chat(prompt, window.chatHistory || [], { activeDomainId: domainId });
-        _setDomainOutput(domainId, reply);
+        let modelMeta = null;
+        let lastRender = 0;
+        const reply = await window.AI.chat(prompt, window.chatHistory || [], {
+          activeDomainId: domainId,
+          allowAI: true,
+          signal: controller ? controller.signal : undefined,
+          onProgress: (statusText) => _setDomainOutput(domainId, statusText),
+          onToken: (_delta, acc, meta) => {
+            modelMeta = meta;
+            const now = performance.now();
+            if (now - lastRender > 40) {
+              lastRender = now;
+              const prefix = meta && meta.modelUsed ? `[${meta.modelUsed}${meta.wasFallback ? ' (fallback)' : ''}]\n\n` : '';
+              _setDomainOutput(domainId, prefix + acc);
+            }
+          },
+          onMeta: (m) => { modelMeta = m; }
+        });
+        const label = modelMeta && modelMeta.modelUsed ? `[${modelMeta.modelUsed}${modelMeta.wasFallback ? ' · fallback' : ''}]\n\n` : '';
+        _setDomainOutput(domainId, label + reply);
         if (window.Voice && typeof window.Voice.speak === 'function') {
           window.Voice.speak(reply.slice(0, 140));
         }
-        if (typeof window.showToast === 'function') {
-          window.showToast(`✨ TADASHI AI completed response for ${domainId}`);
-        }
       } else {
-        throw new Error('AI provider not initialized. Local Data IN & OUT commands remain available.');
+        throw new Error('AI module not loaded.');
       }
     } catch (err) {
-      console.warn('Generative AI unavailable for complex prompt:', err);
-      const errMsg = (err && err.message) ? err.message : 'AI key required only for generative planning or rescheduling.';
-      _setDomainOutput(domainId, `ℹ️ Generative AI requires an API key: ${errMsg}\n\nTip: All 24-domain data input & output (add, log, show, export, mark done) works offline with no API key.`);
-      if (typeof window.showToast === 'function') {
-        window.showToast('Generative prompt requires AI API key; local data I/O works offline.');
+      if (err && err.code === 'ABORTED') {
+        const cur = _domainOutputCache[domainId] || '';
+        _setDomainOutput(domainId, `${cur}\n\n[Stopped by user — no tools or changes were applied]`);
+      } else {
+        const errMsg = (err && err.message) ? err.message : 'Unable to reach AI provider.';
+        _setDomainOutput(domainId, `ℹ️ Ask AI (${(err && err.code) || 'ERROR'}): ${errMsg}`);
+        if (typeof window.showToast === 'function') {
+          window.showToast(errMsg.slice(0, 90));
+        }
       }
+    } finally {
+      delete _domainAbortControllers[domainId];
+      if (stopBtn) stopBtn.classList.add('hidden');
+      inputEl.value = '';
     }
-
-    inputEl.value = '';
-    setTimeout(() => {
-      renderDomainPage(domainId);
-    }, 250);
   };
 
   // Safe local fallback helper kept for legacy callers
@@ -721,13 +785,36 @@
     renderDomainPage(domainId);
   };
 
-  // Checkbox togglers that update DB and re-render
+  // Incremental row-level task toggler (avoids replacing entire DOM tree on routine toggle)
   window.toggleTaskItem = function (id) {
     if (!window.DB) return;
     const task = window.DB.tasks.get(id);
-    if (task) {
-      const nextStatus = task.status === 'done' ? 'todo' : 'done';
-      window.DB.tasks.update(id, { status: nextStatus });
+    if (!task) return;
+    const nextStatus = task.status === 'done' ? 'todo' : 'done';
+    window.DB.tasks.update(id, { status: nextStatus });
+    const row = document.querySelector(`[data-task-row="${id}"]`);
+    const activeList = document.getElementById('tasks-active-queue-list');
+    const doneList = document.getElementById('tasks-done-archive-list');
+    if (row && activeList && doneList) {
+      const targetParent = nextStatus === 'done' ? doneList : activeList;
+      if (targetParent) {
+        // Remove empty placeholder text if present
+        const emptyMsg = targetParent.querySelector('.tasks-empty-placeholder');
+        if (emptyMsg) emptyMsg.remove();
+        row.classList.toggle('opacity-70', nextStatus === 'done');
+        const titleEl = row.querySelector('.task-row-title');
+        if (titleEl) {
+          titleEl.classList.toggle('line-through', nextStatus === 'done');
+          titleEl.classList.toggle('text-outline', nextStatus === 'done');
+          titleEl.classList.toggle('text-white', nextStatus !== 'done');
+        }
+        targetParent.prepend(row);
+      }
+      const activeCountEl = document.getElementById('tasks-active-queue-count');
+      const doneCountEl = document.getElementById('tasks-done-archive-count');
+      if (activeCountEl) activeCountEl.textContent = String(window.DB.tasks.list('pending').length);
+      if (doneCountEl) doneCountEl.textContent = String(window.DB.tasks.list('done').length);
+    } else {
       renderDomainPage('tasks');
     }
   };
@@ -1300,17 +1387,17 @@
           <div class="flex items-center justify-between pb-2 border-b border-outline-variant/10">
             <h4 class="text-sm font-bold text-white flex items-center gap-2">
               <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-              Active Queue (${todoTasks.length})
+              Active Queue (<span id="tasks-active-queue-count">${todoTasks.length}</span>)
             </h4>
             <span class="text-[10px] font-mono text-outline">Click checkbox to complete</span>
           </div>
-          <div class="space-y-2">
+          <div id="tasks-active-queue-list" class="space-y-2">
             ${todoTasks.length ? todoTasks.map(t => `
-              <div class="p-3 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 hover:border-primary-container/40 flex items-center justify-between gap-3 transition-colors">
+              <div data-task-row="${t.id}" class="p-3 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 hover:border-primary-container/40 flex items-center justify-between gap-3 transition-colors">
                 <div class="flex items-center gap-3 min-w-0">
                   <input type="checkbox" onchange="toggleTaskItem(${t.id})" class="w-4 h-4 rounded bg-surface-container border-outline-variant/40 text-primary-container focus:ring-0 cursor-pointer" />
                   <div class="min-w-0">
-                    <p class="text-xs font-semibold text-white truncate">${Utils.escapeHtml(t.title)}</p>
+                    <p class="task-row-title text-xs font-semibold text-white truncate">${Utils.escapeHtml(t.title)}</p>
                     <p class="text-[10px] text-outline font-mono">${Utils.escapeHtml(t.project || 'General')} · Due: ${Utils.escapeHtml(t.deadline || 'Today')}</p>
                   </div>
                 </div>
@@ -1321,7 +1408,7 @@
                   <button aria-label="Delete task" onclick="deleteTaskItem(${t.id})" class="text-outline hover:text-rose-400 text-xs p-1" title="Delete">✕</button>
                 </div>
               </div>
-            `).join('') : '<p class="text-xs text-outline py-4 text-center font-mono">All tasks completed! 🎉</p>'}
+            `).join('') : '<p class="tasks-empty-placeholder text-xs text-outline py-4 text-center font-mono">All tasks completed! 🎉</p>'}
           </div>
         </div>
 
@@ -1330,20 +1417,20 @@
           <div class="flex items-center justify-between pb-2 border-b border-outline-variant/10">
             <h4 class="text-sm font-bold text-white flex items-center gap-2">
               <span class="w-2.5 h-2.5 rounded-full bg-tertiary"></span>
-              Completed Archive (${doneTasks.length})
+              Completed Archive (<span id="tasks-done-archive-count">${doneTasks.length}</span>)
             </h4>
             <span class="text-[10px] font-mono text-tertiary">Verified</span>
           </div>
-          <div class="space-y-2 max-h-[300px] overflow-y-auto no-scrollbar">
+          <div id="tasks-done-archive-list" class="space-y-2 max-h-[300px] overflow-y-auto no-scrollbar">
             ${doneTasks.length ? doneTasks.map(t => `
-              <div class="p-3 rounded-xl bg-surface-container-lowest/40 border border-outline-variant/10 flex items-center justify-between gap-3 opacity-70">
+              <div data-task-row="${t.id}" class="p-3 rounded-xl bg-surface-container-lowest/40 border border-outline-variant/10 flex items-center justify-between gap-3 opacity-70">
                 <div class="flex items-center gap-3 min-w-0">
                   <input type="checkbox" checked onchange="toggleTaskItem(${t.id})" class="w-4 h-4 rounded bg-tertiary border-tertiary text-surface-container-lowest focus:ring-0 cursor-pointer" />
-                  <p class="text-xs line-through text-outline truncate">${Utils.escapeHtml(t.title)}</p>
+                  <p class="task-row-title text-xs line-through text-outline truncate">${Utils.escapeHtml(t.title)}</p>
                 </div>
                 <span class="text-[9px] px-2 py-0.5 rounded bg-tertiary/20 text-tertiary font-mono">DONE</span>
               </div>
-            `).join('') : '<p class="text-xs text-outline py-4 text-center font-mono">No tasks marked done yet.</p>'}
+            `).join('') : '<p class="tasks-empty-placeholder text-xs text-outline py-4 text-center font-mono">No tasks marked done yet.</p>'}
           </div>
         </div>
       </div>

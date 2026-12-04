@@ -262,6 +262,8 @@
       <div class="space-y-1.5">
         <h4 class="text-sm font-semibold text-white">${Utils.escapeHtml(proposal.title || proposal.action || 'Proposed Operation')}</h4>
         <p class="text-xs text-on-surface/80 leading-relaxed font-mono">${Utils.escapeHtml(proposal.description || proposal.summary || 'TADASHI is requesting permission to execute this operation.')}</p>
+        ${Array.isArray(proposal.effects) && proposal.effects.length ? `<ul class="text-[11px] text-primary-container font-mono list-disc pl-4 space-y-0.5">${proposal.effects.map(ef => `<li>${Utils.escapeHtml(ef)}</li>`).join('')}</ul>` : ''}
+        ${Array.isArray(proposal.conflicts) && proposal.conflicts.length ? `<p class="text-[11px] text-rose-300 font-mono">⚠️ Conflicts: ${proposal.conflicts.map(c => Utils.escapeHtml(c)).join(' · ')}</p>` : ''}
         ${proposal.consequence ? `<p class="text-[11px] text-amber-300/90 font-mono">⚠️ Effect: ${Utils.escapeHtml(proposal.consequence)}</p>` : ''}
       </div>
 

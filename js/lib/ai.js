@@ -8,7 +8,7 @@ const AI = {
   AUTO_FAILOVER_STORAGE:   'tadashi_ai_auto_failover',
   KEY_STORAGE:             'tadashi_gemini_key',
   MODEL_STORAGE:           'tadashi_gemini_model',
-  DEFAULT_MODEL:           'gemini-flash-lite-latest',
+  DEFAULT_MODEL:           'gemini-2.5-flash-lite',
 
   PROVIDERS: {
     gemini: {
@@ -19,13 +19,11 @@ const AI = {
       color: '#00d4ff',
       keyStorage: 'tadashi_gemini_key',
       modelStorage: 'tadashi_gemini_model',
-      defaultModel: 'gemini-flash-lite-latest',
+      defaultModel: 'gemini-2.5-flash-lite',
       models: [
-        { id: 'gemini-flash-lite-latest', name: 'Gemini Flash Lite (Fastest & Stable)' },
-        { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite' },
-        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
-        { id: 'gemini-flash-latest', name: 'Gemini Flash Latest' },
-        { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash' }
+        { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite (Verified Free-Tier Default)' },
+        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash (Harder Plans)' },
+        { id: 'gemini-flash-lite-latest', name: 'Gemini Flash-Lite Latest (Fallback)' }
       ],
       docsUrl: 'https://aistudio.google.com/apikey',
       detect: (k) => k.startsWith('AIzaSy') || k.startsWith('AQ.') || k.startsWith('AQ') || k.startsWith('AIza')
@@ -163,16 +161,80 @@ const AI = {
     return p ? p.id : 'gemini';
   },
 
+  maskKey(key) {
+    const k = String(key || '').trim();
+    if (!k) return '';
+    return k.length <= 10 ? '****' : `${k.slice(0, 6)}...${k.slice(-4)}`;
+  },
+
+  getMaskedKey(providerId) {
+    const p = providerId || this.getActiveProvider();
+    const local = this.getKey(p);
+    if (local) return this.maskKey(local);
+    if (p === 'gemini' && this._serverMaskedKey) return this._serverMaskedKey;
+    return '';
+  },
+
   async setKeyAsync(key, providerId) {
-    return { ok: true, provider: this.setKey(key, providerId) };
+    const trimmed = String(key || '').trim();
+    const pid = this.setKey(trimmed, providerId);
+    if (typeof fetch === 'function' && typeof window !== 'undefined' && window.location && window.location.protocol !== 'file:') {
+      try {
+        if (!this._localToken) await this.syncEnvironmentConfig();
+        if (this._localToken) {
+          const res = await fetch('/api/ai/credentials', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Tadashi-Local-Token': this._localToken
+            },
+            body: JSON.stringify({ provider: pid, key: trimmed, model: this.getModel(pid) })
+          });
+          if (res && res.ok) {
+            const data = await res.json();
+            this._serverGeminiAvailable = Boolean(data.hasKey);
+            this._serverMaskedKey = data.maskedKey || this.maskKey(trimmed);
+            this._credentialSource = data.source || 'dpapi_vault';
+          }
+        }
+      } catch (e) {}
+    }
+    this._notifyProviderChange();
+    return { ok: true, provider: pid, maskedKey: this.getMaskedKey(pid) };
   },
 
   clearKey(providerId) {
     const p = providerId ? this.PROVIDERS[providerId] : this.PROVIDERS[this.getActiveProvider()];
     if (p) {
       localStorage.removeItem(p.keyStorage);
+      if (p.id === 'gemini') {
+        this._serverGeminiAvailable = false;
+        this._serverMaskedKey = '';
+      }
       this._notifyProviderChange();
     }
+  },
+
+  async clearKeyAsync(providerId) {
+    const pid = providerId || this.getActiveProvider();
+    this.clearKey(pid);
+    if (typeof fetch === 'function' && typeof window !== 'undefined' && window.location && window.location.protocol !== 'file:') {
+      try {
+        if (!this._localToken) await this.syncEnvironmentConfig();
+        if (this._localToken) {
+          const res = await fetch(`/api/ai/credentials?provider=${encodeURIComponent(pid)}`, {
+            method: 'DELETE',
+            headers: { 'X-Tadashi-Local-Token': this._localToken }
+          });
+          if (res && res.ok) {
+            const data = await res.json();
+            this._serverGeminiAvailable = Boolean(data.hasKey);
+            this._serverMaskedKey = data.maskedKey || '';
+          }
+        }
+      } catch (e) {}
+    }
+    return { ok: true };
   },
 
   hasKey(providerId) {
@@ -195,9 +257,17 @@ const AI = {
   setModel(model, providerId) {
     const p = providerId ? this.PROVIDERS[providerId] : this.PROVIDERS[this.getActiveProvider()];
     if (p) {
-      if (model) localStorage.setItem(p.modelStorage, (model || '').trim());
+      const clean = (model || '').trim();
+      if (clean) localStorage.setItem(p.modelStorage, clean);
       else localStorage.removeItem(p.modelStorage);
       this._notifyProviderChange();
+      if (typeof fetch === 'function' && this._localToken && typeof window !== 'undefined' && window.location && window.location.protocol !== 'file:') {
+        fetch('/api/ai/credentials', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Tadashi-Local-Token': this._localToken },
+          body: JSON.stringify({ provider: p.id, model: clean || p.defaultModel })
+        }).catch(() => {});
+      }
     }
   },
 
@@ -904,73 +974,226 @@ PERSONALITY & RULES:
   },
 
   // ================================================================
-  // GEMINI API CALL (with 30s timeout via AbortController)
+  // HONEST ERROR TAXONOMY & SCHEDULE CONFLICT HELPERS
   // ================================================================
-  async _call(key, model, body, attempt = 0) {
-    const cleanModel = (model || this.DEFAULT_MODEL).trim().replace(/^models\//, '');
+  classifyError(status, rawMsg = '', isAbort = false) {
+    if (isAbort) {
+      return Object.assign(new Error('Request stopped by user.'), { code: 'ABORTED', needsKeySetup: false });
+    }
+    const msg = String(rawMsg || '');
+    const lower = msg.toLowerCase();
+    if ((typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        /failed to fetch|networkerror|err_internet|enotfound|econnrefused|offline/i.test(lower)) {
+      return Object.assign(
+        new Error('You appear to be offline. Ask AI cannot reach Gemini right now; your local Today list and 24 domains continue working offline.'),
+        { code: 'OFFLINE', needsKeySetup: false, status }
+      );
+    }
+    if (status === 401 || status === 403 || /api_key_invalid|api key not valid|invalid or unauthorized|permission_denied/i.test(lower)) {
+      return Object.assign(
+        new Error('Google Gemini rejected the saved API key (401/403). Verify your project key in Settings.'),
+        { code: 'INVALID_KEY', needsKeySetup: true, status }
+      );
+    }
+    if (status === 429 || /resource_exhausted|quota|rate limit/i.test(lower)) {
+      return Object.assign(
+        new Error('Gemini free-tier quota or rate limit reached (429). Wait briefly before retrying Ask AI — your saved key stays intact.'),
+        { code: 'QUOTA', needsKeySetup: false, status: 429 }
+      );
+    }
+    return Object.assign(
+      new Error(msg || `Gemini service error (HTTP ${status || 'unknown'}). Please try again shortly.`),
+      { code: 'PROVIDER_ERROR', needsKeySetup: false, status }
+    );
+  },
+
+  _checkScheduleConflictsLocally(proposedArgs) {
+    if (typeof DB === 'undefined') return [];
+    const conflicts = [];
+    const targetDate = proposedArgs && proposedArgs.date ? proposedArgs.date : new Date().toLocaleDateString('en-CA');
+    const propTime = proposedArgs && proposedArgs.time ? String(proposedArgs.time) : '';
+    const existingEvents = DB.calendar ? DB.calendar.list(targetDate) : [];
+    const toMins = (t) => {
+      const m = String(t || '').match(/(\d{1,2}):(\d{2})/);
+      return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
+    };
+    const propMin = toMins(propTime);
+    const propDur = Number(proposedArgs && proposedArgs.duration) || 60;
+    if (propMin !== null) {
+      for (const ev of existingEvents) {
+        const evMin = toMins(ev.time);
+        const evDur = Number(ev.duration) || 60;
+        if (evMin !== null && Math.max(propMin, evMin) < Math.min(propMin + propDur, evMin + evDur)) {
+          conflicts.push(`Overlaps calendar event "${ev.title}" (${ev.time})`);
+        }
+      }
+      const state = typeof DB.getRawState === 'function' ? DB.getRawState() : (DB.getAll ? DB.getAll() : {});
+      const blocks = (state && state.scheduleTemplate && state.scheduleTemplate.weekdayBlocks) || [];
+      for (const b of blocks) {
+        if (b.flexible === false && b.time && b.time.includes('-')) {
+          const [sStr, eStr] = b.time.split('-');
+          const bStart = toMins(sStr);
+          const bEnd = toMins(eStr);
+          if (bStart !== null && bEnd !== null && Math.max(propMin, bStart) < Math.min(propMin + propDur, bEnd)) {
+            conflicts.push(`Conflicts with fixed anchor "${b.title}" (${b.time})`);
+          }
+        }
+      }
+    }
+    return conflicts;
+  },
+
+  _composeSignal(externalSignal, timeoutMs = 30000) {
     const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-    const timeoutId = controller ? setTimeout(() => controller.abort(), 30000) : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), timeoutMs) : null;
+    const onExternalAbort = () => {
+      if (controller && !controller.signal.aborted) controller.abort(externalSignal.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    if (externalSignal && controller) {
+      if (externalSignal.aborted) onExternalAbort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    return {
+      signal: controller ? controller.signal : undefined,
+      cleanup: () => {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (externalSignal && controller) externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+  },
+
+  // ================================================================
+  // GEMINI API CALL (Bounded single fallback, never overwrites model pref)
+  // ================================================================
+  async _call(key, model, body, attempt = 0, options = {}) {
+    const cleanModel = (model || this.DEFAULT_MODEL).trim().replace(/^models\//, '');
+    const { signal: externalSignal, onToken, onProgress } = options;
+    if (externalSignal && externalSignal.aborted) throw this.classifyError(0, 'Aborted', true);
+
+    const { signal, cleanup } = this._composeSignal(externalSignal, 30000);
+    const useStream = typeof onToken === 'function';
+    const isProxy = !key && this._serverGeminiAvailable && this._localToken;
     let res;
     try {
-      if (!key && this._serverGeminiAvailable && this._localToken) {
-        res = await fetch('/api/ai/gemini-proxy', {
+      if (onProgress) onProgress(`Connecting to ${cleanModel}...`);
+      if (isProxy) {
+        res = await fetch(useStream ? '/api/ai/gemini-stream' : '/api/ai/gemini-proxy', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'X-Tadashi-Local-Token': this._localToken
           },
           body: JSON.stringify({ model: cleanModel, payload: body }),
-          signal: controller ? controller.signal : undefined
+          signal
         });
       } else {
-        res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-            body: JSON.stringify(body),
-            signal: controller ? controller.signal : undefined
-          }
-        );
+        const endpointUrl = useStream
+          ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:streamGenerateContent?alt=sse`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
+        res = await fetch(endpointUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify(body),
+          signal
+        });
       }
     } catch (err) {
-      if (err.name === 'AbortError') {
-        throw new Error('Gemini request timed out after 30 seconds.');
+      cleanup();
+      if (externalSignal && externalSignal.aborted) throw this.classifyError(0, 'Aborted', true);
+      if (err && err.name === 'AbortError') {
+        throw this.classifyError(408, 'Gemini request timed out after 30 seconds.', false);
       }
-      throw err;
-    } finally {
-      if (timeoutId) clearTimeout(timeoutId);
+      throw this.classifyError(0, err && err.message, false);
     }
 
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
-      try { const j = await res.json(); msg = (j?.error?.message) || msg; } catch (e) { }
+      try { const j = await res.json(); msg = (j?.error?.message) || j?.error || msg; } catch (e) { }
+      cleanup();
 
-      // Automatic fallback on temporary capacity spike (503) or retired model (404)
-      if ((res.status === 503 || res.status === 404) && attempt < 2) {
-        const candidates = ['gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
-        const fallback = candidates.find(c => c !== cleanModel) || 'gemini-2.5-flash';
-        console.warn(`[AI] Model "${cleanModel}" returned ${res.status} (${msg}). Auto-failing over to high-availability fallback "${fallback}"...`);
-        try {
-          const fallbackRes = await this._call(key, fallback, body, attempt + 1);
-          this.setModel(fallback);
-          if (typeof document !== 'undefined') {
-            const badge = document.getElementById('reactor-model-badge');
-            if (badge) badge.textContent = fallback.replace(/^gemini-/, 'Gemini ').replace(/-/g, ' ');
-          }
-          return fallbackRes;
-        } catch (fallbackErr) {
-          console.warn('[AI] Fallback model failed:', fallbackErr);
+      const eligibleTemp = res.status === 408 || res.status === 404 || (res.status >= 500 && res.status <= 504);
+      if (eligibleTemp && attempt === 0) {
+        const fallbackPool = ['gemini-2.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash'];
+        const fallback = fallbackPool.find(c => c !== cleanModel);
+        if (fallback) {
+          console.warn(`[AI] Temporary error ${res.status} on "${cleanModel}". Making 1 bounded fallback to "${fallback}" without altering user preference.`);
+          if (onProgress) onProgress(`Temporary error on ${cleanModel}; falling back to ${fallback}...`);
+          const fbRes = await this._call(key, fallback, body, attempt + 1, options);
+          fbRes.wasFallback = true;
+          fbRes.requestedModel = cleanModel;
+          return fbRes;
         }
       }
 
-      if (res.status === 403) msg = 'Invalid or unauthorized API key.';
-      else if (res.status === 404) msg = `Model "${cleanModel}" not found or retired. Switched to ${this.DEFAULT_MODEL}.`;
-      else if (res.status === 429) msg = 'Rate limit reached. Please wait a moment.';
-      else if (res.status === 503) msg = 'Gemini servers busy. Try again in a moment or switch to Gemini Flash Lite.';
-      throw new Error(msg);
+      throw this.classifyError(res.status, msg, false);
     }
-    return res.json();
+
+    const ctype = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+    if (useStream && ctype.includes('text/event-stream') && res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulatedText = '';
+      const fnCalls = [];
+      let finishReason = '';
+      try {
+        while (true) {
+          if (externalSignal && externalSignal.aborted) {
+            try { await reader.cancel(); } catch (_) {}
+            throw this.classifyError(0, 'Aborted', true);
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split(/\r?\n\r?\n/);
+          buffer = events.pop() || '';
+          for (const evt of events) {
+            const dataLines = evt.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trim());
+            for (const line of dataLines) {
+              if (!line || line === '[DONE]') continue;
+              try {
+                const parsed = JSON.parse(line);
+                const cand = parsed && parsed.candidates && parsed.candidates[0];
+                if (cand && cand.finishReason) finishReason = cand.finishReason;
+                const parts = (cand && cand.content && cand.content.parts) || [];
+                for (const p of parts) {
+                  if (p.text) {
+                    accumulatedText += p.text;
+                    try { onToken(p.text, accumulatedText, { modelUsed: cleanModel, wasFallback: attempt > 0 }); } catch (_) {}
+                  }
+                  if (p.functionCall) fnCalls.push(p);
+                }
+              } catch (_) {}
+            }
+          }
+        }
+      } finally {
+        try { reader.releaseLock(); } catch (_) {}
+        cleanup();
+      }
+      const syntheticParts = [];
+      if (accumulatedText) syntheticParts.push({ text: accumulatedText });
+      fnCalls.forEach(p => syntheticParts.push(p));
+      return {
+        modelUsed: cleanModel,
+        wasFallback: attempt > 0,
+        data: { candidates: [{ content: { parts: syntheticParts }, finishReason }] }
+      };
+    }
+
+    try {
+      const json = await res.json();
+      if (useStream) {
+        const parts = (json && json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts) || [];
+        const txt = parts.filter(p => p.text).map(p => p.text).join('');
+        if (txt) {
+          try { onToken(txt, txt, { modelUsed: cleanModel, wasFallback: attempt > 0 }); } catch (_) {}
+        }
+      }
+      return { modelUsed: cleanModel, wasFallback: attempt > 0, data: json };
+    } finally {
+      cleanup();
+    }
   },
 
   // Format history for OpenAI and Claude standard APIs
@@ -1135,33 +1358,25 @@ PERSONALITY & RULES:
   // ----------------------------------------------------------------
   // GEMINI EXECUTION
   // ----------------------------------------------------------------
-  async _chatGemini(message, history, { onToolCall, onApprovalRequest } = {}) {
-    // Transparently route through AIRouter when Gateway (OmniRoute/FreeLLMAPI) is enabled,
-    // when local-only privacy is set, or when no Gemini cloud key is configured.
+  async _chatGemini(message, history, { onToolCall, onApprovalRequest, onToken, onProgress, onMeta, signal, modelOverride } = {}) {
     if (typeof window !== 'undefined' && window.AIRouter && typeof window.AIRouter.chat === 'function') {
       const gatewayActive = window.GatewayProvider && typeof window.GatewayProvider.isEnabled === 'function' && window.GatewayProvider.isEnabled();
-      const noGeminiKey = !this.hasKey();
       const localOnly = typeof window.AIRouter.getPrivacyMode === 'function' && window.AIRouter.getPrivacyMode() === 'local_only';
 
-      if (gatewayActive || noGeminiKey || localOnly) {
-        try {
-          const res = await window.AIRouter.chat(message, history, { onToolCall, onApprovalRequest });
-          if (res && typeof res.text === 'string') return res.text;
-        } catch (routerErr) {
-          if (!this.hasKey() || localOnly) throw routerErr;
-          console.warn('AIRouter call failed; attempting direct Gemini fallback:', routerErr);
-        }
+      if (gatewayActive || localOnly) {
+        const res = await window.AIRouter.chat(message, history, { onToolCall, onApprovalRequest, onToken, onProgress, signal });
+        if (res && typeof res.text === 'string') return res.text;
       }
     }
 
-    const key = this.getKey();
-    if (!key && !this._serverGeminiAvailable) throw new Error('No API key configured. Provide a Gemini Key, or configure OmniRoute / FreeLLMAPI in Settings.');
-    const model = this.getModel();
+    const key = this.getKey('gemini');
+    if (!key && !this._serverGeminiAvailable) {
+      throw Object.assign(new Error('No Gemini API key configured. Local daily actions still work offline; configure a Gemini key for Ask AI.'), { code: 'NO_KEY', needsKeySetup: true });
+    }
+    const requestedModel = (modelOverride || this.getModel('gemini') || this.DEFAULT_MODEL).trim();
 
-    // Build conversation turns
     const turns = this._buildTurns(history, message);
 
-    // Tool declarations for Gemini (pulled dynamically from typed registry if available)
     const availableTools = (typeof window !== 'undefined' && window.ToolRegistry)
       ? window.ToolRegistry.getGeminiDeclarations()
       : this.TOOLS;
@@ -1174,38 +1389,64 @@ PERSONALITY & RULES:
       }))
     }];
 
-    let response = await this._call(key, model, {
+    let callRes = await this._call(key, requestedModel, {
       system_instruction: { parts: [{ text: this.buildSystemPrompt() }] },
       contents: turns,
       tools: toolDeclarations,
       tool_config: { function_calling_config: { mode: 'AUTO' } },
       generationConfig: { temperature: 0.75, maxOutputTokens: 1200 }
-    });
+    }, 0, { signal, onToken, onProgress });
 
-    // ---- Function calling loop (max 4 rounds, handles multiple tool calls per turn) ----
+    let response = callRes.data;
+    let modelUsed = callRes.modelUsed || requestedModel;
+    let wasFallback = Boolean(callRes.wasFallback);
+
     let rounds = 0;
     while (rounds < 4) {
+      if (signal && signal.aborted) throw this.classifyError(0, 'Aborted', true);
       const candidate = response?.candidates?.[0];
       if (!candidate) break;
 
       const parts = candidate?.content?.parts || [];
       const fnCalls = parts.filter(p => p.functionCall);
 
-      if (!fnCalls.length) break; // No tool calls — we have the final text answer
+      if (!fnCalls.length) break;
 
       const responseParts = [];
       for (const call of fnCalls) {
-        // Execute each tool through Policy Layer
+        if (signal && signal.aborted) throw this.classifyError(0, 'Aborted', true);
         const { name, args } = call.functionCall;
         let toolResult;
 
-        if (typeof window !== 'undefined' && window.ToolRegistry && window.ToolRegistry.getTool(name)) {
-          // Evaluate approval gate first
+        const isScheduleMutation = name === 'manage_calendar' && args && (args.action === 'add' || args.action === 'update' || args.action === 'delete');
+        if (isScheduleMutation) {
+          const conflicts = args.action !== 'delete' ? this._checkScheduleConflictsLocally(args) : [];
+          const proposal = {
+            id: `plan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            tool: name,
+            title: args.action === 'delete' ? `Remove calendar event "${args.title || args.id}"` : `Schedule "${args.title || 'Event'}" (${args.date || 'Today'} ${args.time || ''})`,
+            summary: conflicts.length ? `Local Conflict Check: ${conflicts.join('; ')}` : 'Local Conflict Check: No overlapping events or fixed anchors.',
+            effects: [`${args.action.toUpperCase()} calendar entry: ${args.title || args.id || ''} @ ${args.date || 'Today'} ${args.time || ''}`],
+            conflicts,
+            consequence: 'Modifies your Schedule & Calendar.',
+            args
+          };
+          if (typeof onApprovalRequest === 'function') {
+            const approved = await onApprovalRequest(proposal);
+            if (!approved || (signal && signal.aborted)) {
+              toolResult = { ok: false, rejected: true, error: 'User declined schedule proposal. Data unchanged.' };
+            } else {
+              toolResult = await this.executeTool(name, args, { isApproved: true });
+            }
+          } else {
+            toolResult = { ok: false, approvalRequired: true, proposal, error: 'Proposal requires user approval before changing schedule.' };
+          }
+        } else if (typeof window !== 'undefined' && window.ToolRegistry && window.ToolRegistry.getTool(name)) {
           const check = await window.ToolRegistry.execute(name, args, { isApproved: false });
           if (check.approvalRequired) {
             if (typeof onApprovalRequest === 'function') {
               const approved = await onApprovalRequest(check.proposal);
-              if (approved) {
+              if (approved && !(signal && signal.aborted)) {
                 toolResult = await window.ToolRegistry.execute(name, args, { isApproved: true, idempotencyKey: check.proposal.id });
               } else {
                 toolResult = { ok: false, rejected: true, error: 'User declined the action proposal.' };
@@ -1220,12 +1461,10 @@ PERSONALITY & RULES:
           toolResult = await this.executeTool(name, args);
         }
 
-        // Notify UI
         if (onToolCall) {
           try { onToolCall(name, args, toolResult); } catch (e) { }
         }
 
-        // Collect functionResponse part
         responseParts.push({
           functionResponse: {
             name,
@@ -1234,28 +1473,40 @@ PERSONALITY & RULES:
         });
       }
 
-      // Append model turn (the function calls) + function responses turn
       turns.push({ role: 'model', parts });
       turns.push({ role: 'user', parts: responseParts });
 
-      // Next round
-      response = await this._call(key, model, {
+      if (signal && signal.aborted) throw this.classifyError(0, 'Aborted', true);
+      callRes = await this._call(key, modelUsed, {
         system_instruction: { parts: [{ text: this.buildSystemPrompt() }] },
         contents: turns,
         tools: toolDeclarations,
         tool_config: { function_calling_config: { mode: 'AUTO' } },
         generationConfig: { temperature: 0.75, maxOutputTokens: 1200 }
-      });
+      }, wasFallback ? 1 : 0, { signal, onToken, onProgress });
+      response = callRes.data;
+      if (callRes.modelUsed) modelUsed = callRes.modelUsed;
+      if (callRes.wasFallback) wasFallback = true;
 
       rounds++;
     }
 
-    // Extract final text
+    if (signal && signal.aborted) throw this.classifyError(0, 'Aborted', true);
     const finalParts = response?.candidates?.[0]?.content?.parts || [];
     const text = finalParts.filter(p => p.text).map(p => p.text).join('').trim();
     if (!text) {
       if (response?.candidates?.[0]?.finishReason === 'SAFETY') throw new Error('Response blocked by safety filters');
       throw new Error('Gemini returned an empty response');
+    }
+    const meta = {
+      provider: 'gemini',
+      modelUsed,
+      requestedModel,
+      wasFallback
+    };
+    this._lastResponseMeta = meta;
+    if (typeof onMeta === 'function') {
+      try { onMeta(meta); } catch (_) {}
     }
     return text;
   },
@@ -1311,30 +1562,68 @@ PERSONALITY & RULES:
   // ================================================================
   // MAIN CHAT — with multi-provider dispatch & automatic resilient failover
   // ================================================================
-  async chat(message, history, { onToolCall, onApprovalRequest, activeDomainId, bypassLocal, forceLocal } = {}) {
-    // 0. Deterministic Local Data IN/OUT Engine (All 24 domains — ZERO API key needed!)
+  async chat(message, history, opts = {}) {
+    const {
+      onToolCall,
+      onApprovalRequest,
+      onConfirmationRequest,
+      onToken,
+      onProgress,
+      onMeta,
+      signal,
+      activeDomainId,
+      bypassLocal,
+      forceLocal,
+      allowAI = false,
+      confirmed,
+      modelOverride
+    } = opts || {};
+
+    this._lastResponseMeta = null;
+
+    // 0. Deterministic Local Data IN/OUT Engine (All 24 domains — ZERO API key or outbound fetch!)
     const localEngine = (typeof window !== 'undefined' && window.LocalCommandEngine)
       ? window.LocalCommandEngine
       : (typeof LocalCommandEngine !== 'undefined' ? LocalCommandEngine : null);
+    let localRes = null;
     if (!bypassLocal && localEngine && typeof localEngine.tryHandle === 'function') {
       const domainHint = activeDomainId || (typeof window !== 'undefined' ? window._activeDomainPageId : null);
-      const localRes = localEngine.tryHandle(message, { activeDomainId: domainHint, forceLocal, onToolCall });
+      localRes = localEngine.tryHandle(message, {
+        activeDomainId: domainHint,
+        forceLocal,
+        confirmed,
+        onToolCall,
+        onConfirmationRequest
+      });
       if (localRes && localRes.handled) {
+        if (typeof onMeta === 'function') {
+          try { onMeta({ provider: 'local', modelUsed: 'local-engine', status: localRes.status || 'handled' }); } catch (_) {}
+        }
         return localRes.reply;
+      }
+      if (!allowAI && localRes && localRes.status === 'unsupported') {
+        if (typeof onMeta === 'function') {
+          try { onMeta({ provider: 'local', modelUsed: 'local-engine', status: 'unsupported' }); } catch (_) {}
+        }
+        return 'Command not recognized as a local action. Try `show today`, `add task <title>`, `done task <title>`, or click **Ask AI** to have Gemini answer.';
+      }
+      if (!allowAI && forceLocal) {
+        return 'Local mode active. Click **Ask AI** to ask Gemini to plan or reason.';
       }
     }
 
-    // 1. Transparently check AIRouter when Gateway is explicitly enabled
+    if (signal && signal.aborted) throw this.classifyError(0, 'Aborted', true);
+
     if (typeof window !== 'undefined' && window.AIRouter && typeof window.AIRouter.chat === 'function') {
       const gatewayActive = window.GatewayProvider && typeof window.GatewayProvider.isEnabled === 'function' && window.GatewayProvider.isEnabled();
       const localOnly = typeof window.AIRouter.getPrivacyMode === 'function' && window.AIRouter.getPrivacyMode() === 'local_only';
       if (gatewayActive || localOnly) {
         try {
-          const res = await window.AIRouter.chat(message, history, { onToolCall, onApprovalRequest });
+          const res = await window.AIRouter.chat(message, history, { onToolCall, onApprovalRequest, onToken, onProgress, signal });
           if (res && typeof res.text === 'string') return res.text;
         } catch (routerErr) {
           if (localOnly) throw routerErr;
-          console.warn('AIRouter call failed; attempting direct multi-provider fallback:', routerErr);
+          console.warn('AIRouter call failed; attempting direct provider fallback:', routerErr);
         }
       }
     }
@@ -1353,43 +1642,20 @@ PERSONALITY & RULES:
     }
 
     if (!activeKey && this.getConfiguredProviders().length === 0 && !this._serverGeminiAvailable) {
-      const lower = (message || '').trim().toLowerCase();
-      if (/^(hi|hello|hey|greetings|hola|howdy|sup|good (morning|afternoon|evening))\b/i.test(lower)) {
-        return "Ready, **Master**. I'm **TADASHI**, your tactical LifeOS assistant across all 23 domains.\n\nConnect an API key via the **Change API Key** button (or paste it right into chat) to unlock full reasoning.";
-      }
-      if (/^(intro|introduction|about|app ke bare me|introduce)\b/i.test(lower)) {
-        return this.getIntroContent();
-      }
-      if (/^(summary|daily summary|status|aaj ka summary|today summary|tldr)\b/i.test(lower)) {
-        return this.getSummaryContent();
-      }
-      throw new Error('This looks like a generative, planning, or rescheduling request that uses an AI model. All 24 domains already support instant data input & retrieval locally with no API key! To unlock generative planning, click "Configure AI Key" or paste your API key.');
+      throw Object.assign(
+        new Error('No Gemini API key configured for Ask AI. All local 24-domain data actions work offline with no key; add your Gemini key in Settings only for Ask AI.'),
+        { code: 'NO_KEY', needsKeySetup: true }
+      );
     }
 
-    // Try primary active provider
+    const chatOptions = { onToolCall, onApprovalRequest, onToken, onProgress, onMeta, signal, modelOverride };
     try {
-      return await this._dispatchChat(activeProvider, message, history, { onToolCall, onApprovalRequest });
+      return await this._dispatchChat(activeProvider, message, history, chatOptions);
     } catch (primaryErr) {
-      console.warn(`[AI] Primary provider "${activeProvider}" failed: ${primaryErr.message}`);
-
-      // Resilient Auto-Failover: if active provider experiences downtime, 503, or rate limit, fail over to other configured keys!
-      if (this.isAutoFailoverEnabled()) {
-        const fallbacks = this.getConfiguredProviders().filter(p => p !== activeProvider);
-        for (const alt of fallbacks) {
-          console.warn(`[AI] Auto-failing over from "${activeProvider}" to secondary provider "${alt}"...`);
-          try {
-            const altResult = await this._dispatchChat(alt, message, history, { onToolCall, onApprovalRequest });
-            if (typeof window !== 'undefined' && window.showToast) {
-              const pName = this.PROVIDERS[alt] ? this.PROVIDERS[alt].name : alt;
-              window.showToast(`${this.PROVIDERS[activeProvider]?.name || activeProvider} busy. Answered via ${pName}!`);
-            }
-            return altResult;
-          } catch (altErr) {
-            console.warn(`[AI] Fallback provider "${alt}" also failed:`, altErr);
-          }
-        }
+      if (primaryErr && (primaryErr.code === 'ABORTED' || primaryErr.code === 'QUOTA' || primaryErr.code === 'INVALID_KEY' || primaryErr.code === 'OFFLINE')) {
+        throw primaryErr;
       }
-
+      console.warn(`[AI] Provider "${activeProvider}" failed: ${primaryErr.message}`);
       throw primaryErr;
     }
   },
@@ -1484,6 +1750,26 @@ PERSONALITY & RULES:
         if (data && data.ok) {
           this._localToken = data.localToken || '';
           this._serverGeminiAvailable = Boolean(data.hasServerGeminiKey);
+          this._serverMaskedKey = data.maskedGeminiKey || '';
+          this._credentialSource = data.credentialSource || 'none';
+          if (data.savedModel && !localStorage.getItem(this.MODEL_STORAGE)) {
+            localStorage.setItem(this.MODEL_STORAGE, data.savedModel);
+          }
+          const localGemini = this.getKey('gemini');
+          if (localGemini && !this._serverGeminiAvailable && this._localToken) {
+            await fetch('/api/ai/credentials', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Tadashi-Local-Token': this._localToken },
+              body: JSON.stringify({ provider: 'gemini', key: localGemini, model: this.getModel('gemini') })
+            }).then(async (r) => {
+              if (r && r.ok) {
+                const saved = await r.json();
+                this._serverGeminiAvailable = Boolean(saved.hasKey);
+                this._serverMaskedKey = saved.maskedKey || this.maskKey(localGemini);
+              }
+            }).catch(() => {});
+          }
+          this._notifyProviderChange();
         }
       }
     } catch(e) {}
