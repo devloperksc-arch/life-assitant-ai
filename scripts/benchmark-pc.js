@@ -185,9 +185,11 @@ async function waitForTodayReady(client) {
     try {
       const ms = await client.evaluate(`new Promise((resolve) => {
         const ws = document.getElementById('view-workspace');
+        const queue = document.getElementById('workspace-today-queue');
         const matrix = document.getElementById('priority-action-matrix');
         const flow = document.getElementById('workspace-daily-flow-list');
-        if (document.readyState !== 'loading' && ws && matrix && flow && typeof window.DB !== 'undefined' && !matrix.textContent.includes('Loading remaining tasks...')) {
+        const visible = ws && !ws.classList.contains('hidden') && !ws.classList.contains('panel-hidden') && queue && queue.getBoundingClientRect().height > 0;
+        if (document.readyState !== 'loading' && visible && matrix && flow && typeof window.DB !== 'undefined' && !matrix.textContent.includes('Loading remaining tasks...')) {
           requestAnimationFrame(() => resolve(performance.now()));
           return;
         }

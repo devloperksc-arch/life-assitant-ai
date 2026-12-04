@@ -144,9 +144,11 @@ async function waitForReady(client) {
   while (Date.now() < deadline) {
     try {
       const ok = await client.evaluate(`(() => {
+        const wsView = document.getElementById('view-workspace');
         const ws = document.getElementById('workspace-today-queue');
         const t = document.getElementById('workspace-today-tasks-list');
-        return Boolean(document.readyState === 'complete' && ws && t && typeof window.DB !== 'undefined' && typeof window.LocalCommandEngine !== 'undefined' && typeof window.AI !== 'undefined');
+        const visible = wsView && !wsView.classList.contains('hidden') && !wsView.classList.contains('panel-hidden') && ws && ws.getBoundingClientRect().height > 0;
+        return Boolean(document.readyState === 'complete' && visible && t && typeof window.DB !== 'undefined' && typeof window.LocalCommandEngine !== 'undefined' && typeof window.AI !== 'undefined');
       })()`);
       if (ok) return;
     } catch (e) {

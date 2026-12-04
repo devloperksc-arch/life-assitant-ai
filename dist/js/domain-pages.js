@@ -56,7 +56,6 @@
     'homecare': 'home-module',
     'vault': 'documents',
     'digital': 'digital-life',
-    'workspace': 'home',
     'update-center': 'updates',
     'update': 'updates',
     'patch': 'updates',
@@ -4573,9 +4572,9 @@ cd freellmapi && npm install && npm run dev
       });
     }
 
-    // Check URL hash on page load
+    // Check URL hash on page load (never hijack top-level #workspace / #view-* tabs)
     const hash = window.location.hash ? window.location.hash.replace('#', '') : '';
-    if (hash && (window.DOMAINS || []).some(d => d.id === hash || ALIAS_MAP[hash])) {
+    if (hash && hash !== 'workspace' && !hash.startsWith('view-') && (window.DOMAINS || []).some(d => d.id === hash || ALIAS_MAP[hash])) {
       openDomainPage(hash);
     }
   });
