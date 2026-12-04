@@ -68,6 +68,12 @@
     for (const [key, val] of Object.entries(data)) {
       const def = props[key];
       if (!def) continue;
+      if (val === undefined || val === null) {
+        if (!Array.isArray(schema.required) || !schema.required.includes(key)) {
+          delete data[key];
+          continue;
+        }
+      }
 
       // Type checks
       const expectedType = (def.type || '').toUpperCase();
@@ -78,7 +84,9 @@
           return { valid: false, error: `Disallowed characters or executable payload in field "${key}"` };
         }
       } else if (expectedType === 'NUMBER') {
-        if (typeof val !== 'number' || isNaN(val)) {
+        if (typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val.trim())) {
+          data[key] = Number(val.trim());
+        } else if (typeof val !== 'number' || isNaN(val)) {
           return { valid: false, error: `Field "${key}" must be a valid number` };
         }
       } else if (expectedType === 'BOOLEAN') {
@@ -86,8 +94,8 @@
       }
 
       // Enum check
-      if (Array.isArray(def.enum) && !def.enum.includes(val)) {
-        return { valid: false, error: `Invalid value for "${key}": "${val}". Allowed: ${def.enum.join(', ')}` };
+      if (Array.isArray(def.enum) && !def.enum.includes(data[key])) {
+        return { valid: false, error: `Invalid value for "${key}": "${data[key]}". Allowed: ${def.enum.join(', ')}` };
       }
     }
 
@@ -668,12 +676,35 @@
       if (!window.DB) throw new Error('Database not initialized');
 
       if (action === 'add') {
-        const item = DB.tasks.add({ title, priority: priority || 'medium', deadline: deadline || Utils.today(), project: project || 'General', status: 'todo' });
+        const cleanTitle = String(title || '').replace(/^called\s+/i, '').trim();
+        if (!cleanTitle) throw new Error('Task title is required');
+        const cleanDeadline = (typeof deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(deadline.trim())) ? deadline.trim() : null;
+        const existingDup = (DB.tasks.list('pending') || []).find(t => (t.title || '').trim().toLowerCase() === cleanTitle.toLowerCase());
+        if (existingDup) {
+          return { task: existingDup, duplicatePrevented: true, verified: true };
+        }
+        const item = DB.tasks.add({
+          title: cleanTitle,
+          priority: priority || 'medium',
+          ...(cleanDeadline ? { deadline: cleanDeadline } : {}),
+          project: project || 'General',
+          status: 'todo'
+        });
+        const saveSt = typeof DB.getLastSaveStatus === 'function' ? DB.getLastSaveStatus() : { ok: true };
+        if (!saveSt.ok) throw new Error(saveSt.error || 'Failed to save task locally');
         return { task: item, verified: !!item };
       }
       if (action === 'mark_done') {
-        const item = DB.tasks.markDone(id);
-        return { task: item, verified: !!item };
+        let targetId = id;
+        if (!targetId && (title || query)) {
+          const q = String(title || query).trim().toLowerCase();
+          const hits = (DB.tasks.list('pending') || []).filter(t => (t.title || '').toLowerCase().includes(q));
+          if (hits.length === 1) targetId = hits[0].id;
+          else if (hits.length > 1) throw new Error(`Multiple pending tasks match "${title || query}"`);
+        }
+        const item = targetId ? DB.tasks.markDone(targetId) : null;
+        if (!item) throw new Error('Matching task not found to mark done');
+        return { task: item, verified: item.status === 'done' };
       }
       if (action === 'update') {
         const patch = {};

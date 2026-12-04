@@ -198,23 +198,29 @@ async function main() {
     assert(emptyText.includes('No scheduled calendar events today'), 'Fresh empty Today schedule must be honest: ' + emptyText);
     console.log('✓ 1. Fresh profile renders honest Today empty state & live no-store build');
 
-    // Monitor outbound requests (zero external LLM calls allowed during local loop!)
+    // Monitor outbound + local Ollama requests (zero external LLM OR Ollama calls allowed during local loop!)
+    let ollamaRequests = 0;
     session.client.on('Network.requestWillBeSent', (p) => {
       const u = (p && p.request && p.request.url) || '';
+      if (u.includes(':11434')) ollamaRequests++;
       if (!u.startsWith(`http://127.0.0.1:${srv.port}/`) && !u.startsWith(`http://localhost:${srv.port}/`) && !u.startsWith('data:') && !u.startsWith('blob:')) {
         externalRequests++;
       }
     });
 
-    // 2. Daily loop: Add task -> Complete -> Undo -> Re-add -> Persistence failure/Retry -> Zero external calls
+    // 2. Daily loop: Add undated task (double-click dedup) -> Verify No due date -> Complete -> Undo -> Persistence failure/Retry -> Zero calls
     const loopResult = await session.client.evaluate(`(() => {
       const inp = document.getElementById('today-inline-task-input');
       inp.value = 'E2E Laptop Task';
       submitTodayInlineTask();
+      inp.value = 'E2E Laptop Task';
+      submitTodayInlineTask();
       const addedText = document.getElementById('workspace-today-tasks-list').textContent;
 
-      const t = DB.tasks.list('pending').find(x => x.title === 'E2E Laptop Task');
-      if (!t) throw new Error('Task missing after add');
+      const matches = DB.tasks.list('pending').filter(x => x.title === 'E2E Laptop Task');
+      if (matches.length !== 1) throw new Error('Expected 1 task (no duplicate on double submit), found ' + matches.length);
+      const t = matches[0];
+      const deadlineAfterAdd = t.deadline;
 
       completeTodayTask(t.id);
       const afterCompletePending = DB.tasks.list('pending').length;
@@ -233,24 +239,35 @@ async function main() {
       const errBannerCleared = document.getElementById('today-save-error').classList.contains('hidden');
       const retryPersisted = DB.tasks.list('pending').some(x => x.title === 'Failing Save Task');
 
-      return { addedText, afterCompletePending, afterUndoPending, errBannerVisible, errBannerCleared, retryPersisted };
+      return { addedText, deadlineAfterAdd, afterCompletePending, afterUndoPending, errBannerVisible, errBannerCleared, retryPersisted };
     })()`);
     assert(loopResult.addedText.includes('E2E Laptop Task'));
+    assert(loopResult.addedText.includes('No due date'), 'Undated task must render "No due date": ' + loopResult.addedText);
+    assert.strictEqual(loopResult.deadlineAfterAdd, undefined, 'Undated task must stay undated in storage');
     assert.strictEqual(loopResult.afterCompletePending, 0);
     assert.strictEqual(loopResult.afterUndoPending, 1);
     assert.strictEqual(loopResult.errBannerVisible, true, 'Save error banner must surface on storage failure');
     assert.strictEqual(loopResult.errBannerCleared, true, 'Retry Save must clear banner on recovery');
     assert.strictEqual(loopResult.retryPersisted, true, 'Retry Save must persist failed task');
     assert.strictEqual(externalRequests, 0, 'Daily loop made unexpected external calls');
-    console.log('✓ 2. Today Add / Mark Done / Undo / Failure-Retry verified with 0 external calls');
+    assert.strictEqual(ollamaRequests, 0, 'Daily loop must never touch local Ollama');
+    console.log('✓ 2. Today Add (undated + double-submit safe) / Mark Done / Undo / Failure-Retry verified with 0 external/Ollama calls');
 
-    // 3. Offline network + key configured: local actions STILL make 0 external calls; unmatched input returns unsupported without opening key modal
+    // 3. Offline network + key configured: local natural-language actions STILL make 0 calls; unmatched input returns unsupported without opening key modal
     await session.client.send('Network.emulateNetworkConditions', {
       offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0
     });
     const offlineLocalCheck = await session.client.evaluate(`(async () => {
       AI.setKey('AIzaSyLocalKeyTest0000000000000000001', 'gemini');
       const modalBefore = document.getElementById('api-key-modal').classList.contains('hidden');
+      document.getElementById('tadashi-chat-input').value = 'Add a task called Chat Natural Undated Task';
+      await sendTadashiMessage({ allowAI: false });
+      const createdTask = DB.tasks.list('pending').find(x => x.title === 'Chat Natural Undated Task');
+      document.getElementById('tadashi-chat-input').value = 'Chat Natural Undated Task is done';
+      await sendTadashiMessage({ allowAI: false });
+      const doneState = DB.tasks.get(createdTask.id).status;
+      undoLastAction();
+      const undoneState = DB.tasks.get(createdTask.id).status;
       document.getElementById('tadashi-chat-input').value = 'florb completely unknown normal text';
       await sendTadashiMessage({ allowAI: false });
       const modalAfter = document.getElementById('api-key-modal').classList.contains('hidden');
@@ -259,15 +276,28 @@ async function main() {
       const dup = LocalCommandEngine.tryHandle('add task E2E Laptop Task');
       const declined = LocalCommandEngine.tryHandle('delete task E2E Laptop Task', { onConfirmationRequest: () => false });
       const ambig = LocalCommandEngine.tryHandle('done task Laptop');
-      return { modalBefore, modalAfter, feedText, ambigStatus: ambig.status, dupStatus: dup.status, declinedStatus: declined.status, taskCount: DB.tasks.search('E2E Laptop Task').length };
+      return {
+        modalBefore, modalAfter, feedText,
+        createdTitle: createdTask && createdTask.title,
+        createdDeadline: createdTask && createdTask.deadline,
+        doneState, undoneState,
+        ambigStatus: ambig.status, dupStatus: dup.status, declinedStatus: declined.status,
+        taskCount: DB.tasks.search('E2E Laptop Task').length
+      };
     })()`);
     assert.strictEqual(offlineLocalCheck.modalBefore, true);
     assert.strictEqual(offlineLocalCheck.modalAfter, true, 'Unmatched input must not open API key modal');
+    assert.strictEqual(offlineLocalCheck.createdTitle, 'Chat Natural Undated Task');
+    assert.strictEqual(offlineLocalCheck.createdDeadline, undefined);
+    assert.strictEqual(offlineLocalCheck.doneState, 'done');
+    assert.strictEqual(offlineLocalCheck.undoneState, 'todo');
+    assert(!offlineLocalCheck.feedText.includes('⚠ error'), 'Local task add/complete must NOT emit tool error card');
     assert(offlineLocalCheck.feedText.includes('Not recognized as a local command'));
     assert.strictEqual(offlineLocalCheck.dupStatus, 'needs_clarification');
     assert.strictEqual(offlineLocalCheck.declinedStatus, 'cancelled');
     assert.strictEqual(offlineLocalCheck.taskCount, 1);
     assert.strictEqual(externalRequests, 0);
+    assert.strictEqual(ollamaRequests, 0);
 
     await session.client.send('Network.emulateNetworkConditions', {
       offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1

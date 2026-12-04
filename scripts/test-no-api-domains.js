@@ -284,7 +284,81 @@ function runZeroApiTestSuite() {
     await assertChat('done task Verify Offline Key Configured', 'Marked task done');
     AI.clearKey('gemini');
 
-    console.log('✓ Zero-API All-24-Domains IN/OUT + Ambiguity/Confirmations + Generative AI separation verified (0 network calls, all 24 domains passed)!');
+    // Clear earlier calendar test items on 2026-12-05 so we explicitly verify empty vs populated Dec 5
+    (DB.calendar.list('2026-12-05') || []).forEach(e => DB.calendar.delete(e.id));
+
+    // Calendar Asia/Kolkata weekdays (Dec 5 = Saturday, Dec 6 = Sunday), tomorrow, empty vs populated, conflicting weekday
+    const dec5 = LCE.tryHandle('Saturday, December 5, 2026');
+    assert.strictEqual(dec5.handled, true);
+    assert(dec5.reply.includes('Saturday, Dec 5, 2026'), 'Dec 5 must be Saturday: ' + dec5.reply);
+    assert(dec5.reply.includes('No calendar events scheduled'), 'Empty Dec 5 calendar message required: ' + dec5.reply);
+    assert(dec5.reply.includes('usual timetable'), 'Usual timetable section required: ' + dec5.reply);
+
+    const dec6 = LCE.tryHandle('what is my schedule on 2026-12-06');
+    assert.strictEqual(dec6.handled, true);
+    assert(dec6.reply.includes('Sunday, Dec 6, 2026'), 'Dec 6 must be Sunday: ' + dec6.reply);
+
+    const conflictWd = LCE.tryHandle('Friday, December 5, 2026');
+    assert.strictEqual(conflictWd.status, 'needs_clarification', 'Conflicting weekday/date must clarify: ' + JSON.stringify(conflictWd));
+    assert(conflictWd.reply.includes('Saturday') && conflictWd.reply.includes('Friday'));
+
+    const istTomorrowIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + 24 * 60 * 60 * 1000));
+    const tomorrowRes = LCE.tryHandle('show schedule for tomorrow');
+    assert.strictEqual(tomorrowRes.handled, true);
+    assert(tomorrowRes.reply.includes(istTomorrowIso), `Tomorrow lookup must resolve Asia/Kolkata date ${istTomorrowIso}: ${tomorrowRes.reply}`);
+
+    // Populated calendar shows saved event separately from usual timetable
+    LCE.tryHandle('add event Team Sync at 17:00 on 2026-12-05');
+    DB.calendar.add({ title: 'Evening Club Session', date: '2026-12-05', time: '18:30', type: 'personal' });
+    const dec5Populated = LCE.tryHandle('show schedule for December 5, 2026');
+    assert(dec5Populated.reply.includes('Evening Club Session') && dec5Populated.reply.includes('usual timetable'));
+
+    // Strip "called" + quotes, leave undated unless asked
+    const addCalled = LCE.tryHandle('Add a task called "Review CN Sockets"');
+    assert.strictEqual(addCalled.status, 'handled');
+    assert.strictEqual(addCalled.data.title, 'Review CN Sockets');
+    assert.strictEqual(addCalled.data.deadline, undefined, 'Undated task must not invent deadline');
+
+    // Greeting must not swallow reads; Hinglish reads work offline with 0 AI
+    const heyTasks = LCE.tryHandle('Hey, show my tasks');
+    assert.strictEqual(heyTasks.handled, true);
+    assert.strictEqual(heyTasks.domain, 'tasks');
+    assert(heyTasks.reply.includes('Review CN Sockets'));
+
+    const tmrTasks = LCE.tryHandle('Please show me my tasks for tomorrow');
+    assert.strictEqual(tmrTasks.handled, true);
+    assert(tmrTasks.reply.includes(istTomorrowIso));
+
+    const kalTasks = LCE.tryHandle('Kal ke tasks dikhao');
+    assert.strictEqual(kalTasks.handled, true);
+    assert(kalTasks.reply.includes(istTomorrowIso));
+
+    // Normal English & Hinglish completion phrases + typo + selected vs unselected "this task"
+    LCE.tryHandle('Add a task called Buy Coffee Beans');
+    const markComp = LCE.tryHandle('mark Buy Coffee Beans complete');
+    assert.strictEqual(markComp.status, 'handled');
+
+    LCE.tryHandle('Add a task called Submit Compiler Lab');
+    const isDoneRes = LCE.tryHandle('Submit Compiler Lab is done');
+    assert.strictEqual(isDoneRes.status, 'handled');
+
+    LCE.tryHandle('Add a task called Finish Maths Sheet');
+    const hinglishDone = LCE.tryHandle('Finish Maths Sheet ho gaya');
+    assert.strictEqual(hinglishDone.status, 'handled');
+
+    LCE.tryHandle('Add a task called Organize Linux Notes');
+    const typoDone = LCE.tryHandle('done task Organize Linx Nots');
+    assert.strictEqual(typoDone.status, 'handled', 'Clear small typo should complete unambiguous task: ' + JSON.stringify(typoDone));
+
+    const unselThis = LCE.tryHandle('this task is done');
+    assert.strictEqual(unselThis.status, 'needs_clarification', 'Unselected "this task" must clarify instead of guessing');
+
+    const selTaskAdd = LCE.tryHandle('Add a task called Call Mechanic');
+    const selDone = LCE.tryHandle('this task is done', { selectedTaskId: selTaskAdd.data.id });
+    assert.strictEqual(selDone.status, 'handled');
+    assert.strictEqual(DB.tasks.get(selTaskAdd.data.id).status, 'done');
+
+    console.log('✓ Zero-API All-24-Domains IN/OUT + Calendar IST + Hinglish/Typo/Selected + Generative AI separation verified (0 network calls)!');
   })();
 }
 

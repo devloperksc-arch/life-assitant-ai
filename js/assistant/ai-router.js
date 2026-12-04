@@ -16,6 +16,35 @@
   const DEFAULT_OLLAMA_HOST = 'http://127.0.0.1:11434';
   const DEFAULT_OLLAMA_MODEL = 'llama3.2:latest';
 
+  // CPU Concurrency Limiter: strictly 1 local model inference at a time on PC CPU
+  let _localModelTail = Promise.resolve();
+  let _localQueueDepth = 0;
+  function runWithLocalModelLock(signal, onQueued, fn) {
+    if (signal && signal.aborted) {
+      return Promise.reject(Object.assign(new Error('Request cancelled before local model run.'), { name: 'AbortError', code: 'ABORTED' }));
+    }
+    const position = _localQueueDepth;
+    _localQueueDepth++;
+    if (position > 0 && typeof onQueued === 'function') {
+      try { onQueued(position); } catch (_) {}
+    }
+    const run = _localModelTail.then(async () => {
+      if (signal && signal.aborted) {
+        throw Object.assign(new Error('Request cancelled while queued for local model.'), { name: 'AbortError', code: 'ABORTED' });
+      }
+      return await fn();
+    });
+    _localModelTail = run.then(
+      () => { _localQueueDepth = Math.max(0, _localQueueDepth - 1); },
+      () => { _localQueueDepth = Math.max(0, _localQueueDepth - 1); }
+    );
+    return run;
+  }
+
+  function stripThinkingTags(text) {
+    return String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<\/?think>/gi, '').trim();
+  }
+
   // Task Classes per docs/05_AI_ROUTING_AND_LOCAL_MODELS.md
   const TASK_CLASS = {
     INTENT: 'intent',
@@ -198,10 +227,10 @@
     getModelProfile(modelName) {
       const name = (modelName || this.getModel()).toLowerCase();
       
-      // Parse parameter size if available (e.g. 3b, 8b, 32b, 70b)
-      const match = name.match(/(\d+)b/);
+      // Parse decimal or integer parameter size (e.g. 1.7b, 3b, 8b, 32b)
+      const match = name.match(/(\d+(?:\.\d+)?)b/);
       if (match) {
-        const paramSize = parseInt(match[1], 10);
+        const paramSize = parseFloat(match[1]);
         if (paramSize <= 3) {
           return {
             tier: 'compact',
@@ -319,19 +348,32 @@
       }));
     },
 
-    // Stream response chunk by chunk with cancellation
+    // Stream response chunk by chunk with 1-at-a-time CPU concurrency lock & cancellation
     async generateStream(messages, tools, options = {}, onChunk = null) {
+      return runWithLocalModelLock(
+        options.signal,
+        (pos) => {
+          if (typeof options.onProgress === 'function') {
+            options.onProgress(`Waiting in local model queue (#${pos})...`);
+          }
+        },
+        async () => this._executeGenerateStream(messages, tools, options, onChunk)
+      );
+    },
+
+    async _executeGenerateStream(messages, tools, options = {}, onChunk = null) {
       const startTime = performance.now();
       const host = this.getHost();
       const model = options.model || this.getModel();
-      const timeoutMs = options.timeoutMs || this.getTimeout();
+      const timeoutMs = options.timeoutMs || Math.max(this.getTimeout(), /qwen/i.test(model) ? 60000 : 30000);
       const controller = new AbortController();
 
+      const onExternalAbort = () => controller.abort();
       if (options.signal) {
         if (options.signal.aborted) {
           controller.abort();
         } else {
-          options.signal.addEventListener('abort', () => controller.abort());
+          options.signal.addEventListener('abort', onExternalAbort, { once: true });
         }
       }
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -351,7 +393,12 @@
         model,
         messages: formattedMessages,
         stream: true,
-        options: { temperature: options.temperature || 0.7 }
+        think: options.think !== undefined ? Boolean(options.think) : false,
+        keep_alive: '5m',
+        options: {
+          temperature: options.temperature !== undefined ? options.temperature : 0.4,
+          num_ctx: this.getModelProfile(model).tier === 'compact' ? 2048 : 4096
+        }
       };
 
       if (prunedTools.length > 0) {
@@ -359,6 +406,9 @@
       }
 
       try {
+        if (typeof options.onProgress === 'function') {
+          options.onProgress(`Running local ${model} (1-at-a-time CPU)...`);
+        }
         const res = await fetch(`${host}/api/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -373,6 +423,7 @@
         }
 
         let fullText = '';
+        let inThinkTag = false;
         const toolCalls = [];
 
         if (res.body && typeof res.body.getReader === 'function') {
@@ -381,6 +432,10 @@
           let buffer = '';
 
           while (true) {
+            if (controller.signal.aborted) {
+              try { await reader.cancel(); } catch (_) {}
+              break;
+            }
             const { done, value } = await reader.read();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
@@ -392,15 +447,34 @@
               if (!trimmed) continue;
               try {
                 const chunkData = JSON.parse(trimmed);
-                const chunkText = chunkData.message?.content || '';
+                if (chunkData.message?.thinking && typeof options.onProgress === 'function') {
+                  options.onProgress(`${model} thinking...`);
+                }
+                let chunkText = chunkData.message?.content || '';
+                if (chunkText) {
+                  if (chunkText.includes('<think>')) { inThinkTag = true; }
+                  if (inThinkTag) {
+                    if (chunkText.includes('</think>')) {
+                      chunkText = chunkText.split('</think>').pop();
+                      inThinkTag = false;
+                    } else {
+                      if (typeof options.onProgress === 'function') options.onProgress(`${model} thinking...`);
+                      chunkText = '';
+                    }
+                  }
+                }
                 if (chunkText) {
                   fullText += chunkText;
+                  const cleanAcc = stripThinkingTags(fullText);
                   if (typeof onChunk === 'function') {
                     onChunk({
                       chunk: chunkText,
-                      accumulated: fullText,
+                      accumulated: cleanAcc,
                       done: chunkData.done || false
                     });
+                  }
+                  if (typeof options.onToken === 'function') {
+                    options.onToken(chunkText, cleanAcc, { modelUsed: model, provider: 'ollama_local', wasFallback: false });
                   }
                 }
                 if (Array.isArray(chunkData.message?.tool_calls)) {
@@ -418,7 +492,7 @@
           }
         } else {
           const data = await res.json();
-          fullText = data.message?.content || '';
+          fullText = stripThinkingTags(data.message?.content || '');
           if (Array.isArray(data.message?.tool_calls)) {
             for (const tc of data.message.tool_calls) {
               if (tc.function) {
@@ -429,8 +503,13 @@
           if (typeof onChunk === 'function') {
             onChunk({ chunk: fullText, accumulated: fullText, done: true });
           }
+          if (typeof options.onToken === 'function' && fullText) {
+            options.onToken(fullText, fullText, { modelUsed: model, provider: 'ollama_local', wasFallback: false });
+          }
         }
 
+        if (options.signal) options.signal.removeEventListener('abort', onExternalAbort);
+        const cleanText = stripThinkingTags(fullText);
         const latencyMs = performance.now() - startTime;
         recordTelemetry({
           provider: 'ollama',
@@ -439,18 +518,22 @@
           status: 'success',
           taskClass: options.taskClass
         });
+        if (typeof options.onMeta === 'function') {
+          try { options.onMeta({ provider: 'ollama_local', modelUsed: model, wasFallback: false }); } catch (_) {}
+        }
 
         return {
           ok: true,
           provider: 'ollama',
           model,
-          text: fullText,
+          text: cleanText,
           toolCalls,
           latencyMs
         };
 
       } catch(err) {
         clearTimeout(timer);
+        if (options.signal) options.signal.removeEventListener('abort', onExternalAbort);
         const latencyMs = performance.now() - startTime;
         recordTelemetry({
           provider: 'ollama',
@@ -460,123 +543,140 @@
           error: err.message,
           taskClass: options.taskClass
         });
+        if (controller.signal.aborted || err.name === 'AbortError' || (options.signal && options.signal.aborted)) {
+          throw Object.assign(new Error('Request stopped by user.'), { name: 'AbortError', code: 'ABORTED' });
+        }
         throw err;
       }
     },
 
-    // Execute Chat Request against local Ollama API
+    // Execute Chat Request against local Ollama API (with 1-at-a-time CPU queue)
     async generate(messages, tools, options = {}) {
-      if (options.stream && typeof options.onChunk === 'function') {
+      if ((options.stream || typeof options.onToken === 'function') && typeof (options.onChunk || options.onToken) === 'function') {
         return this.generateStream(messages, tools, options, options.onChunk);
       }
-
-      const startTime = performance.now();
-      const host = this.getHost();
-      const model = options.model || this.getModel();
-      const timeoutMs = options.timeoutMs || this.getTimeout();
-      const controller = new AbortController();
-
-      if (options.signal) {
-        if (options.signal.aborted) {
-          controller.abort();
-        } else {
-          options.signal.addEventListener('abort', () => controller.abort());
-        }
-      }
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-      // Convert messages to standard format
-      const formattedMessages = messages.map(m => ({
-        role: m.role === 'tadashi' || m.role === 'model' ? 'assistant' : m.role,
-        content: m.content || (m.parts ? m.parts[0]?.text : '') || ''
-      }));
-
-      if (formattedMessages.length === 0 && options.prompt) {
-        formattedMessages.push({ role: 'user', content: options.prompt });
-      }
-
-      // Prune tools for model capability budget
-      const prunedTools = this.pruneToolsForModel(tools, model);
-
-      const body = {
-        model,
-        messages: formattedMessages,
-        stream: false,
-        options: { temperature: options.temperature || 0.7 }
-      };
-
-      if (prunedTools.length > 0) {
-        body.tools = this.formatTools(prunedTools);
-      }
-
-      try {
-        const res = await fetch(`${host}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: controller.signal
-        });
-        clearTimeout(timer);
-
-        if (!res.ok) {
-          const errText = await res.text();
-          throw new Error(`Ollama HTTP ${res.status}: ${errText}`);
-        }
-
-        const data = await res.json();
-        const latencyMs = performance.now() - startTime;
-        const msg = data.message || {};
-
-        // Parse tool calls if model returned them
-        const toolCalls = [];
-        if (Array.isArray(msg.tool_calls)) {
-          for (const tc of msg.tool_calls) {
-            if (tc.function) {
-              toolCalls.push({
-                name: tc.function.name,
-                args: tc.function.arguments || {}
-              });
-            }
+      return runWithLocalModelLock(
+        options.signal,
+        (pos) => {
+          if (typeof options.onProgress === 'function') {
+            options.onProgress(`Waiting in local model queue (#${pos})...`);
           }
-        }
+        },
+        async () => {
+          const startTime = performance.now();
+          const host = this.getHost();
+          const model = options.model || this.getModel();
+          const timeoutMs = options.timeoutMs || Math.max(this.getTimeout(), /qwen/i.test(model) ? 60000 : 30000);
+          const controller = new AbortController();
 
-        recordTelemetry({
-          provider: 'ollama',
-          model,
-          latencyMs,
-          status: 'success',
-          taskClass: options.taskClass
-        });
+          const onExternalAbort = () => controller.abort();
+          if (options.signal) {
+            if (options.signal.aborted) controller.abort();
+            else options.signal.addEventListener('abort', onExternalAbort, { once: true });
+          }
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-        return {
-          ok: true,
-          provider: 'ollama',
-          model,
-          text: msg.content || '',
-          toolCalls,
-          latencyMs
-        };
+          const formattedMessages = messages.map(m => ({
+            role: m.role === 'tadashi' || m.role === 'model' ? 'assistant' : m.role,
+            content: m.content || (m.parts ? m.parts[0]?.text : '') || ''
+          }));
 
-      } catch(err) {
-        clearTimeout(timer);
-        const latencyMs = performance.now() - startTime;
-        recordTelemetry({
-          provider: 'ollama',
-          model,
-          latencyMs,
-          status: 'error',
-          error: err.message,
-          taskClass: options.taskClass
-        });
+          if (formattedMessages.length === 0 && options.prompt) {
+            formattedMessages.push({ role: 'user', content: options.prompt });
+          }
 
-        if (err.name === 'AbortError') {
-          throw new Error(`Local Ollama request timed out after ${timeoutMs}ms or was cancelled.`);
-        }
-        if (err.message && (err.message.includes('Failed to fetch') || err.message.includes('ECONNREFUSED'))) {
-          throw new Error(`Cannot connect to local Ollama on ${host}. Ensure Ollama is running on your PC.`);
+          const prunedTools = this.pruneToolsForModel(tools, model);
+
+          const body = {
+            model,
+            messages: formattedMessages,
+            stream: false,
+            think: options.think !== undefined ? Boolean(options.think) : false,
+            options: { temperature: options.temperature !== undefined ? options.temperature : 0.4 }
+          };
+
+          if (prunedTools.length > 0) {
+            body.tools = this.formatTools(prunedTools);
+          }
+
+          try {
+            if (typeof options.onProgress === 'function') {
+              options.onProgress(`Running local ${model} (1-at-a-time CPU)...`);
+            }
+            const res = await fetch(`${host}/api/chat`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+              signal: controller.signal
+            });
+            clearTimeout(timer);
+            if (options.signal) options.signal.removeEventListener('abort', onExternalAbort);
+
+            if (!res.ok) {
+              const errText = await res.text();
+              throw new Error(`Ollama HTTP ${res.status}: ${errText}`);
+            }
+
+            const data = await res.json();
+            const latencyMs = performance.now() - startTime;
+            const msg = data.message || {};
+
+            const toolCalls = [];
+            if (Array.isArray(msg.tool_calls)) {
+              for (const tc of msg.tool_calls) {
+                if (tc.function) {
+                  toolCalls.push({
+                    name: tc.function.name,
+                    args: tc.function.arguments || {}
+                  });
+                }
+              }
+            }
+
+            recordTelemetry({
+              provider: 'ollama',
+              model,
+              latencyMs,
+              status: 'success',
+              taskClass: options.taskClass
+            });
+            if (typeof options.onMeta === 'function') {
+              try { options.onMeta({ provider: 'ollama_local', modelUsed: model, wasFallback: false }); } catch (_) {}
+            }
+
+            return {
+              ok: true,
+              provider: 'ollama',
+              model,
+              text: stripThinkingTags(msg.content || ''),
+              toolCalls,
+              latencyMs
+            };
+          } catch(err) {
+            clearTimeout(timer);
+            if (options.signal) options.signal.removeEventListener('abort', onExternalAbort);
+            const latencyMs = performance.now() - startTime;
+            recordTelemetry({
+              provider: 'ollama',
+              model,
+              latencyMs,
+              status: 'error',
+              error: err.message,
+              taskClass: options.taskClass
+            });
+            if (err.name === 'AbortError') {
+              throw Object.assign(new Error(`Local Ollama request timed out after ${timeoutMs}ms or was cancelled.`), { name: 'AbortError', code: 'ABORTED' });
+            }
+            if (err.message && (err.message.includes('Failed to fetch') || err.message.includes('ECONNREFUSED'))) {
+              throw new Error(`Cannot connect to local Ollama on ${host}. Ensure Ollama is running on your PC.`);
+            }
+            if (controller.signal.aborted || err.name === 'AbortError' || (options.signal && options.signal.aborted)) {
+          throw Object.assign(new Error('Request stopped by user.'), { name: 'AbortError', code: 'ABORTED' });
         }
         throw err;
-      }
+          }
+        }
+      );
     }
   };
 
@@ -812,15 +912,33 @@
     },
 
     async generate(messages, tools, options = {}) {
+      const endpoint = this.getEndpoint();
+      const useLock = this.isLoopback(endpoint);
+      const runCore = async () => this._executeGenerate(messages, tools, options);
+      if (useLock) {
+        return runWithLocalModelLock(
+          options.signal,
+          (pos) => {
+            if (typeof options.onProgress === 'function') {
+              options.onProgress(`Waiting in local gateway queue (#${pos})...`);
+            }
+          },
+          runCore
+        );
+      }
+      return runCore();
+    },
+
+    async _executeGenerate(messages, tools, options = {}) {
       const startTime = performance.now();
       const endpoint = this.getEndpoint();
       const model = options.model || this.getModel();
-      const timeoutMs = options.timeoutMs || this.getTimeout();
+      const timeoutMs = options.timeoutMs || Math.max(this.getTimeout(), /qwen|11434/i.test(model + endpoint) ? 60000 : 30000);
       const controller = new AbortController();
 
       if (options.signal) {
         if (options.signal.aborted) controller.abort();
-        else options.signal.addEventListener('abort', () => controller.abort());
+        else options.signal.addEventListener('abort', () => controller.abort(), { once: true });
       }
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -932,11 +1050,18 @@
         clearTimeout(timer);
         const latencyMs = performance.now() - startTime;
         const choice = finalResponseData?.choices?.[0];
-        const text = choice?.message?.content || '';
+        const actualModel = finalResponseData?.model || model;
+        const text = stripThinkingTags(choice?.message?.content || '');
+        if (typeof options.onToken === 'function' && text) {
+          try { options.onToken(text, text, { modelUsed: actualModel, provider: 'gateway', wasFallback: false }); } catch (_) {}
+        }
+        if (typeof options.onMeta === 'function') {
+          try { options.onMeta({ provider: 'gateway', modelUsed: actualModel, wasFallback: false }); } catch (_) {}
+        }
 
         recordTelemetry({
           provider: 'gateway',
-          model,
+          model: actualModel,
           latencyMs,
           status: 'success',
           taskClass: options.taskClass
@@ -945,7 +1070,7 @@
         return {
           ok: true,
           provider: 'gateway',
-          model,
+          model: actualModel,
           text,
           toolCalls: allToolCalls,
           latencyMs
@@ -968,6 +1093,9 @@
         }
         if (err.message && (err.message.includes('Failed to fetch') || err.message.includes('ECONNREFUSED'))) {
           throw new Error(`Cannot connect to AI Gateway on ${endpoint}. Verify OmniRoute/FreeLLMAPI is active.`);
+        }
+        if (controller.signal.aborted || err.name === 'AbortError' || (options.signal && options.signal.aborted)) {
+          throw Object.assign(new Error('Request stopped by user.'), { name: 'AbortError', code: 'ABORTED' });
         }
         throw err;
       }
@@ -1022,6 +1150,9 @@
           error: err.message,
           taskClass: options.taskClass
         });
+        if (controller.signal.aborted || err.name === 'AbortError' || (options.signal && options.signal.aborted)) {
+          throw Object.assign(new Error('Request stopped by user.'), { name: 'AbortError', code: 'ABORTED' });
+        }
         throw err;
       }
     }
@@ -1181,10 +1312,23 @@
 
     // Chat execution with policy routing & automatic fallback
     async chat(prompt, history = [], options = {}) {
-      const route = await this.resolveRoute({
-        privacy: options.privacy,
-        taskClass: options.taskClass
-      });
+      let route;
+      if (options.preferredProvider === 'ollama') {
+        const host = OllamaProvider.getHost();
+        if (this.getPrivacyMode() === 'local_only' && !OllamaProvider.isLoopback(host)) {
+          throw new Error(`Local-only privacy mode blocks remote Ollama host "${host}".`);
+        }
+        const ok = await OllamaProvider.isAvailable(1500);
+        if (!ok) {
+          throw new Error(`Local Ollama (${host}) is not running. Start Ollama to run ${options.model || OllamaProvider.getModel()}.`);
+        }
+        route = { selectedProvider: OllamaProvider, fallbackProvider: null, routeDecision: 'explicit_ollama' };
+      } else {
+        route = await this.resolveRoute({
+          privacy: options.privacy,
+          taskClass: options.taskClass
+        });
+      }
 
       if (!route.selectedProvider) {
         throw new Error(route.error || 'No viable AI provider route');
@@ -1194,29 +1338,84 @@
         ? window.ToolRegistry.getGeminiDeclarations()
         : [];
 
-      // If routed to local Ollama, apply model-specific exposure budgeting
-      const tools = (route.selectedProvider.id === 'ollama_local' && typeof OllamaProvider.pruneToolsForModel === 'function')
-        ? OllamaProvider.pruneToolsForModel(rawTools, options.model || OllamaProvider.getModel())
-        : rawTools;
+      const runWithProvider = async (prov, isFallback) => {
+        const isOllama = prov.id === 'ollama_local';
+        const effectiveModel = options.model || (isOllama ? OllamaProvider.getModel() : undefined);
+        const profile = (isOllama && typeof OllamaProvider.getModelProfile === 'function')
+          ? OllamaProvider.getModelProfile(effectiveModel)
+          : { tier: 'standard' };
+        const needsTools = !isOllama || profile.tier !== 'compact' || /\b(add|create|schedule|plan|reschedule|move|complete|done|delete|log|spend|budget|workout|task|goal|calendar|event|meal|water|mood|undo)\b/i.test(prompt || '');
+        const tools = (!needsTools)
+          ? []
+          : ((isOllama && typeof OllamaProvider.pruneToolsForModel === 'function')
+              ? OllamaProvider.pruneToolsForModel(rawTools, effectiveModel)
+              : rawTools);
+        let sysPrompt = options.systemPrompt || '';
+        if (!sysPrompt && typeof window.AI !== 'undefined') {
+          sysPrompt = (isOllama && profile.tier === 'compact' && typeof window.AI.buildCompactPrompt === 'function')
+            ? window.AI.buildCompactPrompt()
+            : (typeof window.AI.buildSystemPrompt === 'function' ? window.AI.buildSystemPrompt() : '');
+        }
+        const baseMessages = (isOllama && sysPrompt && (!history || !history.some(m => m && m.role === 'system')))
+          ? [{ role: 'system', content: sysPrompt }, ...(history || [])]
+          : (history || []);
+
+        const res = await prov.generate(baseMessages, tools, {
+          ...options,
+          prompt,
+          onMeta: (m) => {
+            if (typeof options.onMeta === 'function') {
+              try { options.onMeta({ ...m, wasFallback: isFallback }); } catch (_) {}
+            }
+          }
+        });
+
+        // If Ollama returned tool calls and caller allows execution, run validated ToolRegistry loop safely
+        if (isOllama && res && Array.isArray(res.toolCalls) && res.toolCalls.length > 0 && !(options.signal && options.signal.aborted)) {
+          const toolSummaries = [];
+          for (const tc of res.toolCalls) {
+            if (options.signal && options.signal.aborted) break;
+            let toolResult = { ok: false, error: 'ToolRegistry unavailable' };
+            if (typeof window.ToolRegistry !== 'undefined' && typeof window.ToolRegistry.getTool === 'function' && typeof window.ToolRegistry.execute === 'function' && window.ToolRegistry.getTool(tc.name)) {
+              const check = await window.ToolRegistry.execute(tc.name, tc.args || {}, { isApproved: false, abortSignal: options.signal });
+              if (check.approvalRequired) {
+                if (typeof options.onApprovalRequest === 'function') {
+                  const approved = await options.onApprovalRequest(check.proposal);
+                  if (approved) {
+                    toolResult = await window.ToolRegistry.execute(tc.name, tc.args || {}, { isApproved: true, idempotencyKey: check.proposal.id, abortSignal: options.signal });
+                  } else {
+                    toolResult = { ok: false, rejected: true, error: 'User declined the action proposal.' };
+                  }
+                } else {
+                  toolResult = { ok: false, approvalRequired: true, error: 'Action requires explicit user approval.' };
+                }
+              } else {
+                toolResult = check;
+              }
+            } else if (typeof window.AI !== 'undefined' && typeof window.AI.executeTool === 'function') {
+              toolResult = await window.AI.executeTool(tc.name, tc.args || {}, { onApprovalRequest: options.onApprovalRequest });
+            }
+            if (typeof options.onToolCall === 'function') {
+              try { options.onToolCall(tc.name, tc.args || {}, toolResult); } catch (_) {}
+            }
+            toolSummaries.push(toolResult.ok ? `Executed ${tc.name}.` : `Skipped ${tc.name}: ${toolResult.error || 'cancelled'}`);
+          }
+          if (!res.text && toolSummaries.length) {
+            res.text = toolSummaries.join('\n');
+          }
+        }
+        return res;
+      };
 
       try {
-        return await route.selectedProvider.generate(
-          history,
-          tools,
-          { ...options, prompt }
-        );
+        return await runWithProvider(route.selectedProvider, false);
       } catch(primaryErr) {
-        // Fallback execution if configured
+        if ((options.signal && options.signal.aborted) || primaryErr.name === 'AbortError' || primaryErr.code === 'ABORTED') {
+          throw primaryErr;
+        }
         if (route.fallbackProvider) {
           console.warn(`Primary provider ${route.selectedProvider.id} failed; attempting fallback to ${route.fallbackProvider.id}`);
-          const fallbackTools = (route.fallbackProvider.id === 'ollama_local' && typeof OllamaProvider.pruneToolsForModel === 'function')
-            ? OllamaProvider.pruneToolsForModel(rawTools, options.model || OllamaProvider.getModel())
-            : rawTools;
-          return await route.fallbackProvider.generate(
-            history,
-            fallbackTools,
-            { ...options, prompt }
-          );
+          return await runWithProvider(route.fallbackProvider, true);
         }
         throw primaryErr;
       }

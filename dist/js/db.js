@@ -15,6 +15,16 @@ const DB = (() => {
     ? (obj) => (obj === undefined ? undefined : structuredClone(obj))
     : (obj) => (obj === undefined ? undefined : JSON.parse(JSON.stringify(obj)));
 
+  function _todayIsoIST(date = new Date()) {
+    try {
+      if (typeof Utils !== 'undefined' && typeof Utils.today === 'function') return Utils.today();
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+    } catch (_) {
+      const utc = new Date(date.getTime() + 330 * 60000);
+      return `${utc.getUTCFullYear()}-${String(utc.getUTCMonth() + 1).padStart(2, '0')}-${String(utc.getUTCDate()).padStart(2, '0')}`;
+    }
+  }
+
   function _load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -333,7 +343,7 @@ const DB = (() => {
         let t = _state.tasks || [];
         if (filter === 'pending') t = t.filter(x => x.status !== 'done');
         if (filter === 'done') t = t.filter(x => x.status === 'done');
-        if (filter === 'today') { const td = new Date().toISOString().split('T')[0]; t = t.filter(x => x.deadline === td); }
+        if (filter === 'today') { const td = _todayIsoIST(); t = t.filter(x => x.deadline === td); }
         return _clone(t);
       },
       get(id) { return _clone(_state.tasks.find(t => t.id == id) || null); },
@@ -439,7 +449,7 @@ const DB = (() => {
         _pushUndo();
         if (!_state.study) _state.study = { subjects: [], sessions: [] };
         if (!Array.isArray(_state.study.sessions)) _state.study.sessions = [];
-        const n = { id: _nextId(), date: new Date().toISOString().split('T')[0], duration: 45, ...(session || {}) };
+        const n = { id: _nextId(), date: _todayIsoIST(), duration: 45, ...(session || {}) };
         _state.study.sessions.push(n);
         _save(); _emit('study', 'logSession', n); return n;
       }
@@ -452,7 +462,7 @@ const DB = (() => {
       get() { return _clone(_state.fitness); },
       logWorkout(w) {
         _pushUndo();
-        const n = { id: _nextId(), date: new Date().toISOString().split('T')[0], status: 'done', exercises: [], ...w };
+        const n = { id: _nextId(), date: _todayIsoIST(), status: 'done', exercises: [], ...w };
         _state.fitness.workouts.push(n);
         _state.fitness.weekDone = (_state.fitness.weekDone || 0) + 1;
         _state.fitness.currentStreak = (_state.fitness.currentStreak || 0) + 1;
@@ -464,7 +474,7 @@ const DB = (() => {
       },
       addPR(pr) {
         _pushUndo();
-        _state.fitness.prs.unshift({ date: new Date().toISOString().split('T')[0], ...pr });
+        _state.fitness.prs.unshift({ date: _todayIsoIST(), ...pr });
         _save(); _emit('fitness', 'pr', pr); return pr;
       }
     },
@@ -500,7 +510,7 @@ const DB = (() => {
       get() { return _clone(_state.finance); },
       addTransaction(t) {
         _pushUndo();
-        const n = { id: _nextId(), date: new Date().toISOString().split('T')[0], ...t };
+        const n = { id: _nextId(), date: _todayIsoIST(), ...t };
         _state.finance.transactions.unshift(n);
         _state.finance.balance = (_state.finance.balance || 0) + (n.amount || 0);
         if (n.amount < 0) {
@@ -672,7 +682,7 @@ const DB = (() => {
         _save(); _emit('homeModule', 'chore', { taskName, patch });
       },
       markChoreDone(taskName) {
-        return api.homeModule.updateChore(taskName, { status: 'ok', lastDone: new Date().toISOString().split('T')[0] });
+        return api.homeModule.updateChore(taskName, { status: 'ok', lastDone: _todayIsoIST() });
       },
       addChore(c) {
         _pushUndo();
@@ -694,12 +704,12 @@ const DB = (() => {
       update(patch) { _pushUndo(); Object.assign(_state.vehicle, patch); _save(); _emit('vehicle', 'update', patch); },
       logFuel(log) {
         _pushUndo();
-        const n = { date: new Date().toISOString().split('T')[0], ...log };
+        const n = { date: _todayIsoIST(), ...log };
         _state.vehicle.fuelLogs.unshift(n); _save(); _emit('vehicle', 'fuel', n); return n;
       },
       markWashed(type = 'Pressure Wash & Motul Chain Lube') {
         _pushUndo();
-        const today = new Date().toISOString().split('T')[0];
+        const today = _todayIsoIST();
         _state.vehicle.lastWashDate = today;
         if (!_state.vehicle.washHistory) _state.vehicle.washHistory = [];
         _state.vehicle.washHistory.unshift({ date: today, type, cost: 350 });
@@ -776,7 +786,7 @@ const DB = (() => {
       list() { return _clone(_state.documents || []); },
       add(d) {
         _pushUndo();
-        const n = { id: _nextId(), date: new Date().toISOString().split('T')[0], tags: [], ...d };
+        const n = { id: _nextId(), date: _todayIsoIST(), tags: [], ...d };
         _state.documents.push(n); _save(); _emit('documents', 'add', n); return n;
       },
       delete(id) {
@@ -800,7 +810,7 @@ const DB = (() => {
       },
       add(note) {
         _pushUndo();
-        const n = { id: _nextId(), date: new Date().toISOString().split('T')[0], tags: [], type: 'Note', ...note };
+        const n = { id: _nextId(), date: _todayIsoIST(), tags: [], type: 'Note', ...note };
         _state.knowledge.push(n); _save(); _emit('knowledge', 'add', n); return n;
       },
       update(id, patch) {
@@ -923,9 +933,9 @@ const DB = (() => {
     // ============================================================
     buildAISummary() {
       const s = _state;
-      const todayIso = new Date().toLocaleDateString('en-CA');
-      const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-      const nowMonthDay = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+      const todayIso = _todayIsoIST();
+      const today = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      const nowMonthDay = new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', month: 'long', day: 'numeric' });
       const pendingTasks = (s.tasks || []).filter(t => t.status !== 'done').slice(0, 10)
         .map(t => `  - [${t.priority || 'medium'}] ${t.title} (due: ${t.deadline || 'no date'}, project: ${t.project || 'General'})`).join('\n');
       const goals = (s.goals || []).slice(0, 5)

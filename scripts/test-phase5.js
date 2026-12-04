@@ -18,6 +18,13 @@ global.window = global;
 global.navigator = { onLine: true };
 global.performance = global.performance || { now: () => Date.now() };
 
+// Mock Network Fetch (deterministic offline 11434 even when local Ollama daemon is running on host)
+global.fetch = async () => {
+  const err = new Error('connect ECONNREFUSED 127.0.0.1:11434');
+  err.code = 'ECONNREFUSED';
+  throw err;
+};
+
 // Mock ToolRegistry
 global.ToolRegistry = {
   getGeminiDeclarations: () => [

@@ -786,9 +786,10 @@
   </div>
   <div class="flex items-center gap-2">
     <label for="copilot-model-select" class="text-outline">Ask AI Model:</label>
-    <select id="copilot-model-select" onchange="if(window.AI){AI.setModel(this.value,'gemini');}" class="bg-surface-container border border-outline-variant/30 rounded-lg px-2 py-1 text-[11px] text-white outline-none focus:border-primary-container">
-      <option value="gemini-2.5-flash-lite">Flash-Lite (Fast Free Default)</option>
-      <option value="gemini-2.5-flash">Flash (Harder Plans)</option>
+    <select id="copilot-model-select" onchange="if(window.AI){ if(this.value.startsWith('ollama:')) { if(window.OllamaProvider) OllamaProvider.setModel(this.value.slice(7)); } else { AI.setModel(this.value,'gemini'); } }" class="bg-surface-container border border-outline-variant/30 rounded-lg px-2 py-1 text-[11px] text-white outline-none focus:border-primary-container">
+      <option value="gemini-2.5-flash-lite">Gemini Flash-Lite (Fast Free Default)</option>
+      <option value="gemini-2.5-flash">Gemini Flash (Harder Plans)</option>
+      <option value="ollama:qwen3:1.7b">Ollama Local (Qwen3 1.7B · CPU)</option>
     </select>
   </div>
 </div>
@@ -2331,8 +2332,14 @@
     // ================================================================
     // AI CALENDAR ENGINE
     // ================================================================
-    let calCurrentDate = new Date();
-    let calSelectedDate = new Date();
+    function _istNowParts() {
+      if (typeof Utils !== 'undefined' && typeof Utils.istParts === 'function') return Utils.istParts();
+      const d = new Date();
+      return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), weekdayIndex: d.getDay() };
+    }
+    const _initIST = _istNowParts();
+    let calCurrentDate = new Date(_initIST.year, _initIST.month - 1, _initIST.day);
+    let calSelectedDate = new Date(_initIST.year, _initIST.month - 1, _initIST.day);
 
     const CAL_EVENTS = {};
 
@@ -2340,8 +2347,8 @@
       const list = Array.isArray(CAL_EVENTS[dk]) ? [...CAL_EVENTS[dk]] : [];
       const parts = String(dk || '').split('-');
       if (parts.length === 3) {
-        const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-        const dow = dt.getDay(); // 1..5 Mon-Fri
+        const dtUtcNoon = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12, 0, 0));
+        const dow = dtUtcNoon.getUTCDay(); // 1..5 Mon-Fri in Asia/Kolkata calendar date
         if (dow >= 1 && dow <= 5) {
           list.push(
             { time: '05:00', title: 'Wake Up & Morning Reset', color: '#6af7ba', domain: 'Routine' },
@@ -2357,7 +2364,7 @@
           });
         }
         if (typeof DB !== 'undefined' && DB.relationships) {
-          const monthDay = dt.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }).toLowerCase();
+          const monthDay = dtUtcNoon.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric' }).toLowerCase();
           (DB.relationships.list() || []).forEach(r => {
             if (r.birthday && r.birthday.toLowerCase().includes(monthDay)) {
               list.push({ time: '09:00', title: 'Birthday: ' + r.name, color: '#f43f5e', domain: 'Birthday' });
@@ -2375,15 +2382,15 @@
       var y = calCurrentDate.getFullYear(), m = calCurrentDate.getMonth();
       var MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
       label.textContent = MONTHS[m] + ' ' + y;
-      var firstDay = new Date(y,m,1).getDay();
-      var daysInMonth = new Date(y,m+1,0).getDate();
-      var daysInPrev = new Date(y,m,0).getDate();
-      var today = new Date();
+      var firstDay = new Date(Date.UTC(y,m,1,12,0,0)).getUTCDay();
+      var daysInMonth = new Date(Date.UTC(y,m+1,0,12,0,0)).getUTCDate();
+      var daysInPrev = new Date(Date.UTC(y,m,0,12,0,0)).getUTCDate();
+      var todayIST = _istNowParts();
       grid.innerHTML = '';
       for (var i=firstDay-1; i>=0; i--) { var c=document.createElement('div'); c.className='cal-day other-month'; var ns=document.createElement('span'); ns.className='cal-num'; ns.textContent=daysInPrev-i; c.appendChild(ns); grid.appendChild(c); }
       for (var d=1; d<=daysInMonth; d++) {
         var c2=document.createElement('div');
-        var isToday=(y===today.getFullYear()&&m===today.getMonth()&&d===today.getDate());
+        var isToday=(y===todayIST.year&&m===(todayIST.month-1)&&d===todayIST.day);
         var isSel=(y===calSelectedDate.getFullYear()&&m===calSelectedDate.getMonth()&&d===calSelectedDate.getDate());
         c2.className='cal-day'+(isToday?' today':'')+(isSel?' selected':'');
         var dk=y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0');
@@ -2479,7 +2486,7 @@
 
     function calPrevMonth() { calCurrentDate.setMonth(calCurrentDate.getMonth()-1); calRender(); }
     function calNextMonth() { calCurrentDate.setMonth(calCurrentDate.getMonth()+1); calRender(); }
-    function calGoToday() { calCurrentDate=new Date(); calSelectedDate=new Date(); calRender(); calRenderAgenda(); }
+    function calGoToday() { var p=_istNowParts(); calCurrentDate=new Date(p.year, p.month-1, p.day); calSelectedDate=new Date(p.year, p.month-1, p.day); calRender(); calRenderAgenda(); }
 
     async function calAICommand(cmd) {
       var resp=document.getElementById('cal-ai-response');
@@ -2493,7 +2500,7 @@
       };
       var prompt=prompts[cmd]||cmd;
       try {
-        var reply=await AI.chat(prompt,[]);
+        var reply=await AI.chat(prompt,[],{ allowAI: true });
         if (resp) resp.textContent=reply;
         showToast('AI calendar command executed');
       } catch(e2) { if (resp) resp.textContent='AI: '+(e2.message||'Error'); }
@@ -3074,6 +3081,7 @@
       if (window.LocalCommandEngine && typeof window.LocalCommandEngine.tryHandle === 'function') {
         const localRes = window.LocalCommandEngine.tryHandle(userText, {
           activeDomainId: window._activeDomainPageId || null,
+          selectedTaskId: window._selectedTaskId || null,
           onConfirmationRequest: (req) => window.confirm(`Confirm destructive action?\n\n${req.action || req.command}\n\nCancel leaves data unchanged.`),
           onToolCall: (toolName, args, result) => {
             _renderToolCard(chatFeed, toolName, args, result);
@@ -3087,15 +3095,16 @@
           window.chatHistory = chatHistory;
           saveChatHistory();
 
+          const isErr = localRes.ok === false || localRes.status === 'error';
           const aiDiv = document.createElement('div');
           aiDiv.className = 'flex gap-3 max-w-3xl';
           aiDiv.innerHTML = `
-            <div class="w-8 h-8 rounded-full bg-primary-container/20 border border-primary-container/40 flex items-center justify-center text-primary-container shrink-0 mt-0.5">
-              <span class="material-symbols-outlined text-[16px]">bolt</span>
+            <div class="w-8 h-8 rounded-full ${isErr ? 'bg-rose-500/20 border-rose-500/40 text-rose-300' : 'bg-primary-container/20 border-primary-container/40 text-primary-container'} border flex items-center justify-center shrink-0 mt-0.5">
+              <span class="material-symbols-outlined text-[16px]">${isErr ? 'error' : 'bolt'}</span>
             </div>
-            <div class="glass-surface p-4 rounded-xl rounded-tl-none border-outline-variant/20 space-y-2">
+            <div class="glass-surface p-4 rounded-xl rounded-tl-none ${isErr ? 'border-rose-500/40' : 'border-outline-variant/20'} space-y-2">
               <div class="flex items-center justify-between gap-3 mb-1 font-mono text-[11px]">
-                <span class="text-primary-container font-semibold">TADASHI · Local Engine (${Utils.escapeHtml(localRes.status || 'handled')})</span>
+                <span class="${isErr ? 'text-rose-300' : 'text-primary-container'} font-semibold">TADASHI · Local Engine (${Utils.escapeHtml(localRes.status || 'handled')})</span>
                 <span class="text-outline">${Utils.timeNow()} IST</span>
               </div>
               <div class="text-sm text-on-surface leading-relaxed">${Utils.md(localRes.reply)}</div>
@@ -3291,18 +3300,19 @@
 
     // ---- Refresh live stats on Workspace dashboard ----
     function _getUpcomingBirthdaysAndReminders() {
-      const todayIso = new Date().toLocaleDateString('en-CA');
-      const now = new Date();
-      const todayMd = now.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }).toLowerCase();
+      const pIST = _istNowParts();
+      const todayIso = (typeof Utils !== 'undefined' && typeof Utils.today === 'function')
+        ? Utils.today()
+        : `${pIST.year}-${String(pIST.month).padStart(2, '0')}-${String(pIST.day).padStart(2, '0')}`;
       const items = [];
 
-      // Date-aware birthdays (check today and next 7 days)
+      // Date-aware birthdays (check today and next 7 days in Asia/Kolkata)
       if (typeof DB !== 'undefined' && DB.relationships) {
         const rels = DB.relationships.list() || [];
         for (let offset = 0; offset <= 7; offset++) {
-          const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
-          const mdLong = d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }).toLowerCase();
-          const mdShort = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toLowerCase();
+          const d = new Date(Date.UTC(pIST.year, pIST.month - 1, pIST.day + offset, 12, 0, 0));
+          const mdLong = d.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric' }).toLowerCase();
+          const mdShort = d.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' }).toLowerCase();
           rels.forEach(r => {
             const b = (r.birthday || '').toLowerCase();
             if (b && (b.includes(mdLong) || b.includes(mdShort))) {
@@ -3347,7 +3357,7 @@
           });
       }
 
-      return { items, todayMd };
+      return { items };
     }
 
     function _refreshDashboardStats() {
@@ -3362,13 +3372,14 @@
         const finance = DB.finance ? DB.finance.get() : null;
         const { items: reminders } = _getUpcomingBirthdaysAndReminders();
 
-        const todayPretty = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+        const todayPretty = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' });
         const heroDateEl = document.getElementById('workspace-hero-date');
         if (heroDateEl) heroDateEl.textContent = todayPretty.toUpperCase();
         const flowDateEl = document.getElementById('workspace-flow-date');
         if (flowDateEl) flowDateEl.textContent = todayPretty;
 
-        const hour = new Date().getHours();
+        const istTimeParts = (typeof Utils !== 'undefined' && typeof Utils.istParts === 'function') ? Utils.istParts() : { time: '12:00' };
+        const hour = parseInt(String(istTimeParts.time || '12').split(':')[0], 10);
         const timeGreeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
         const heroGreetingEl = document.getElementById('workspace-hero-greeting');
         if (heroGreetingEl) {
@@ -3586,15 +3597,18 @@
     function _renderTodayQueue(pendingTasksArg, isMob) {
       if (typeof DB === 'undefined') return;
       const openTasks = Array.isArray(pendingTasksArg) ? pendingTasksArg : (DB.tasks ? DB.tasks.list('pending') : []);
-      const todayIso = new Date().toLocaleDateString('en-CA');
+      const todayIso = (typeof Utils !== 'undefined' && typeof Utils.today === 'function')
+        ? Utils.today()
+        : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
       const todayEvents = DB.calendar ? DB.calendar.list(todayIso) : [];
+      const selId = window._selectedTaskId;
 
       if (isMob) {
         const mobList = document.getElementById('mobile-today-tasks-list');
         if (mobList) {
           mobList.innerHTML = openTasks.length
             ? openTasks.slice(0, 6).map(t => `
-              <div data-today-task-id="${t.id}" class="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/70 border border-slate-800">
+              <div data-today-task-id="${t.id}" onclick="if(event.target.tagName!=='BUTTON'&&typeof selectTaskRow==='function')selectTaskRow(${t.id});" class="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/70 border ${String(selId) === String(t.id) ? 'border-primary-container ring-1 ring-primary-container/60' : 'border-slate-800'} cursor-pointer">
                 <span class="truncate text-white">${Utils.escapeHtml(t.title)}</span>
                 <button onclick="completeTodayTask(${t.id})" class="px-2 py-1 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] shrink-0">Done</button>
               </div>`).join('')
@@ -3616,10 +3630,10 @@
       if (tasksContainer) {
         tasksContainer.innerHTML = openTasks.length
           ? openTasks.slice(0, 12).map(t => `
-            <div data-today-task-id="${t.id}" class="p-2.5 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 hover:border-primary-container/40 flex items-center justify-between gap-2">
+            <div data-today-task-id="${t.id}" onclick="if(event.target.tagName!=='BUTTON'&&typeof selectTaskRow==='function')selectTaskRow(${t.id});" class="p-2.5 rounded-xl bg-surface-container-lowest/80 border ${String(selId) === String(t.id) ? 'border-primary-container ring-1 ring-primary-container/60' : 'border-outline-variant/20'} hover:border-primary-container/40 flex items-center justify-between gap-2 cursor-pointer transition-colors">
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-semibold text-white truncate">${Utils.escapeHtml(t.title)}</p>
-                <p class="text-[10px] font-mono text-outline">${Utils.escapeHtml(t.project || 'General')}${t.deadline ? ' · ' + Utils.escapeHtml(t.deadline) : ''}</p>
+                <p class="text-[10px] font-mono text-outline">${Utils.escapeHtml(t.project || 'General')}${t.deadline ? ' · Due: ' + Utils.escapeHtml(t.deadline) : ' · No due date'}</p>
               </div>
               <button onclick="completeTodayTask(${t.id})" class="px-2.5 py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/35 text-tertiary border border-tertiary/30 font-mono text-[11px] font-bold active:scale-95 transition-colors shrink-0">
                 ✓ Done
@@ -3657,22 +3671,38 @@
       if (errBanner) errBanner.classList.add('hidden');
     }
 
+    let _addTaskInFlight = false;
     function _persistAndAddTask(title, project = 'General', domainLabel = 'Task') {
-      if (typeof DB === 'undefined' || !DB.tasks) {
-        _showTodaySaveError('Local database is unavailable.', { title, project, domainLabel });
-        return { ok: false };
+      if (_addTaskInFlight) return { ok: false, duplicate: true };
+      _addTaskInFlight = true;
+      try {
+        if (typeof DB === 'undefined' || !DB.tasks) {
+          _showTodaySaveError('Local database is unavailable.', { title, project, domainLabel });
+          return { ok: false };
+        }
+        const clean = String(title || '').replace(/^called\s+/i, '').trim();
+        if (!clean) return { ok: false };
+        const norm = clean.toLowerCase().replace(/\s+/g, ' ');
+        const existingDup = (DB.tasks.list('pending') || []).find(t => String(t.title || '').trim().toLowerCase().replace(/\s+/g, ' ') === norm);
+        if (existingDup) {
+          _clearTodaySaveError();
+          showToast(`Task "${existingDup.title}" is already in your open queue.`);
+          return { ok: true, task: existingDup, duplicatePrevented: true };
+        }
+        const created = DB.tasks.add({ title: clean, priority: 'medium', project });
+        const saveSt = typeof DB.getLastSaveStatus === 'function' ? DB.getLastSaveStatus() : { ok: true };
+        const persisted = typeof DB.verifyTaskPersisted === 'function' ? DB.verifyTaskPersisted(created.id) : true;
+        if (!saveSt.ok || !persisted) {
+          _showTodaySaveError(saveSt.error || 'Could not confirm task was saved to storage.', { title: clean, project, domainLabel });
+          return { ok: false, error: saveSt.error || 'unverified' };
+        }
+        _clearTodaySaveError();
+        _renderTodayQueue();
+        showToast(`✅ Added "${clean}" to ${domainLabel}`);
+        return { ok: true, task: created };
+      } finally {
+        _addTaskInFlight = false;
       }
-      const created = DB.tasks.add({ title, priority: 'medium', project });
-      const saveSt = typeof DB.getLastSaveStatus === 'function' ? DB.getLastSaveStatus() : { ok: true };
-      const persisted = typeof DB.verifyTaskPersisted === 'function' ? DB.verifyTaskPersisted(created.id) : true;
-      if (!saveSt.ok || !persisted) {
-        _showTodaySaveError(saveSt.error || 'Could not confirm task was saved to storage.', { title, project, domainLabel });
-        return { ok: false, error: saveSt.error || 'unverified' };
-      }
-      _clearTodaySaveError();
-      _renderTodayQueue();
-      showToast(`✅ Added "${title}" to ${domainLabel}`);
-      return { ok: true, task: created };
     }
 
     function submitTodayInlineTask() {

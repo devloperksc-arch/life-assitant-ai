@@ -175,26 +175,218 @@
     return globalScope.DB || (typeof DB !== 'undefined' ? DB : null);
   }
 
+  const _IST_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const _IST_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const _IST_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function _istParts(date = new Date()) {
+    const dt = (date instanceof Date && !isNaN(date)) ? date : new Date();
+    try {
+      if (globalScope.Utils && typeof globalScope.Utils.istParts === 'function') {
+        return globalScope.Utils.istParts(dt);
+      }
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        weekday: 'long',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+      const map = {};
+      for (const p of fmt.formatToParts(dt)) {
+        if (p.type !== 'literal') map[p.type] = p.value;
+      }
+      const year = Number(map.year);
+      const month = Number(map.month);
+      const day = Number(map.day);
+      const weekday = map.weekday || _IST_WEEKDAYS[new Date(Date.UTC(year, month - 1, day, 12, 0, 0)).getUTCDay()];
+      const hh = map.hour === '24' ? '00' : (map.hour || '00');
+      return {
+        year, month, day,
+        iso: `${map.year}-${map.month}-${map.day}`,
+        weekday,
+        weekdayIndex: _IST_WEEKDAYS.indexOf(weekday),
+        time: `${hh}:${map.minute || '00'}`
+      };
+    } catch (_) {
+      const utc = new Date(dt.getTime() + 330 * 60000);
+      const y = utc.getUTCFullYear();
+      const m = utc.getUTCMonth() + 1;
+      const d = utc.getUTCDate();
+      const dow = utc.getUTCDay();
+      return {
+        year: y, month: m, day: d,
+        iso: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+        weekday: _IST_WEEKDAYS[dow],
+        weekdayIndex: dow,
+        time: `${String(utc.getUTCHours()).padStart(2, '0')}:${String(utc.getUTCMinutes()).padStart(2, '0')}`
+      };
+    }
+  }
+
+  function dateMetaForIso(iso) {
+    const m = String(iso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    const utcNoon = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+    if (isNaN(utcNoon) || utcNoon.getUTCFullYear() !== year || utcNoon.getUTCMonth() !== (month - 1) || utcNoon.getUTCDate() !== day) {
+      return null;
+    }
+    const weekdayIndex = utcNoon.getUTCDay();
+    const weekday = _IST_WEEKDAYS[weekdayIndex];
+    const monthShort = _IST_MONTHS_SHORT[month - 1];
+    return {
+      iso: `${m[1]}-${m[2]}-${m[3]}`,
+      year, month, day, weekday, weekdayIndex,
+      shortLabel: `${weekday}, ${monthShort} ${day}`,
+      fullLabel: `${weekday}, ${monthShort} ${day}, ${year}`
+    };
+  }
+
+  function addDaysIso(iso, deltaDays = 0) {
+    const base = dateMetaForIso(iso || todayIso());
+    if (!base) return null;
+    const utcNoon = new Date(Date.UTC(base.year, base.month - 1, base.day + Number(deltaDays || 0), 12, 0, 0));
+    const y = utcNoon.getUTCFullYear();
+    const mo = String(utcNoon.getUTCMonth() + 1).padStart(2, '0');
+    const da = String(utcNoon.getUTCDate()).padStart(2, '0');
+    return dateMetaForIso(`${y}-${mo}-${da}`);
+  }
+
   function todayIso() {
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    return _istParts().iso;
   }
 
   function tomorrowIso() {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    const m = addDaysIso(todayIso(), 1);
+    return m ? m.iso : todayIso();
   }
 
   function timeNowHHMM() {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return _istParts().time;
+  }
+
+  function parseCalendarDateQuery(str) {
+    const txt = String(str || '').trim();
+    if (!txt) return null;
+    const lower = txt.toLowerCase();
+    const monthMap = {
+      jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+      apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+      aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10,
+      nov: 11, november: 11, dec: 12, december: 12
+    };
+    const wdM = lower.match(/\b(sunday|sun|monday|mon|tuesday|tue|tues|wednesday|wed|thursday|thu|thur|thurs|friday|fri|saturday|sat)\b/i);
+    const wdNormMap = {
+      sun: 'Sunday', sunday: 'Sunday', mon: 'Monday', monday: 'Monday',
+      tue: 'Tuesday', tues: 'Tuesday', tuesday: 'Tuesday', wed: 'Wednesday', wednesday: 'Wednesday',
+      thu: 'Thursday', thur: 'Thursday', thurs: 'Thursday', thursday: 'Thursday',
+      fri: 'Friday', friday: 'Friday', sat: 'Saturday', saturday: 'Saturday'
+    };
+    const statedWeekday = wdM ? wdNormMap[wdM[1].toLowerCase()] : null;
+
+    let iso = null;
+    let relativeKind = null;
+    const isoM = lower.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+    if (isoM) {
+      iso = isoM[1];
+    } else {
+      const mFirst = lower.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/i);
+      const dFirst = lower.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s+(\d{4}))?\b/i);
+      if (mFirst) {
+        const mo = monthMap[mFirst[1].toLowerCase()];
+        const dy = Number(mFirst[2]);
+        const yr = mFirst[3] ? Number(mFirst[3]) : _istParts().year;
+        iso = `${yr}-${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`;
+      } else if (dFirst) {
+        const dy = Number(dFirst[1]);
+        const mo = monthMap[dFirst[2].toLowerCase()];
+        const yr = dFirst[3] ? Number(dFirst[3]) : _istParts().year;
+        iso = `${yr}-${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`;
+      } else if (/\b(today|aaj)\b/.test(lower)) {
+        iso = todayIso();
+        relativeKind = 'today';
+      } else if (/\b(tomorrow|kal)\b/.test(lower)) {
+        iso = tomorrowIso();
+        relativeKind = 'tomorrow';
+      } else if (/\b(yesterday)\b/.test(lower)) {
+        const yMeta = addDaysIso(todayIso(), -1);
+        iso = yMeta ? yMeta.iso : null;
+        relativeKind = 'yesterday';
+      }
+    }
+    if (!iso) return null;
+    const meta = dateMetaForIso(iso);
+    if (!meta) return { invalidDate: true, rawIso: iso };
+    const weekdayConflict = Boolean(statedWeekday && statedWeekday !== meta.weekday);
+    return { iso, meta, statedWeekday, weekdayConflict, relativeKind };
+  }
+
+  function buildDateAgendaResponse(db, parsedDate, mode = 'schedule') {
+    const { iso, meta } = parsedDate;
+    const state = typeof db.getRawState === 'function'
+      ? db.getRawState()
+      : (typeof db.getAll === 'function' ? db.getAll() : {});
+    const events = db.calendar ? db.calendar.list(iso) : [];
+    const allTasks = db.tasks ? db.tasks.list() : [];
+    const datedTasks = allTasks.filter(t => t.deadline === iso && t.status !== 'done');
+    const undatedPending = allTasks.filter(t => !t.deadline && t.status !== 'done');
+    const blocks = (state.scheduleTemplate && Array.isArray(state.scheduleTemplate.weekdayBlocks) && state.scheduleTemplate.weekdayBlocks.length)
+      ? state.scheduleTemplate.weekdayBlocks
+      : [
+          { time: '05:00 - 06:00', title: 'Wake Up & Morning Reset' },
+          { time: '06:00 - 08:00', title: 'Gym + Travel' },
+          { time: '08:00 - 09:00', title: 'Breakfast Making & Lunch Prep' },
+          { time: '09:00 - 11:00', title: 'Free / Buffer Window' },
+          { time: '11:00 - 18:00', title: 'College — Medicaps University (BTech CSE)' },
+          { time: '18:00 - 19:00', title: 'Evening Buffer / Flexible Planning' }
+        ];
+    const isWeekday = meta.weekdayIndex >= 1 && meta.weekdayIndex <= 5;
+    const isToday = iso === todayIso();
+    const lines = [isToday ? `### My Day · ${meta.fullLabel} (Asia/Kolkata · \`${iso}\`)` : `### ${meta.fullLabel} (Asia/Kolkata · \`${iso}\`)`];
+
+    if (mode === 'tasks') {
+      if (datedTasks.length) {
+        lines.push(`**Tasks Due on ${meta.shortLabel} (${datedTasks.length}):**`);
+        datedTasks.forEach(t => lines.push(`- [ ] **${t.title}** (${t.priority || 'medium'}${t.project ? ' · ' + t.project : ''}) *(id: ${t.id})*`));
+      } else {
+        lines.push(`**${meta.shortLabel}:** No tasks due on ${meta.shortLabel}.`);
+      }
+      if (undatedPending.length) {
+        lines.push(`\n**Open Undated Tasks (${undatedPending.length}):**`);
+        undatedPending.slice(0, 10).forEach(t => lines.push(`- [ ] **${t.title}** (${t.priority || 'medium'} · No due date) *(id: ${t.id})*`));
+      }
+      if (events.length) {
+        lines.push(`\n**Scheduled Events (${events.length}):**`);
+        events.forEach(e => lines.push(`- **${e.time || '--:--'}** — ${e.title}`));
+      }
+      return lines.join('\n');
+    }
+
+    if (events.length) {
+      lines.push(`**Booked Calendar Events (${events.length}):**`);
+      events.forEach(e => lines.push(`- **${e.time || '--:--'}** — ${e.title} *(id: ${e.id})*`));
+    } else {
+      lines.push(`${meta.shortLabel}: No calendar events scheduled.`);
+    }
+
+    if (datedTasks.length) {
+      lines.push(`\n**Tasks Due on ${meta.shortLabel} (${datedTasks.length}):**`);
+      datedTasks.forEach(t => lines.push(`- [ ] **${t.title}** (${t.priority || 'medium'}) *(id: ${t.id})*`));
+    }
+
+    lines.push(
+      isWeekday
+        ? `\n**Here's your usual timetable** *(Mon–Fri routine, not booked events)*:`
+        : `\n**Here's your usual timetable** *(weekend — no Medicaps college anchor; weekday reference below, not booked events)*:`
+    );
+    blocks.forEach(b => lines.push(`- ${b.time}: ${b.title}`));
+    return lines.join('\n');
   }
 
   function resolveDomainId(raw) {
@@ -228,7 +420,7 @@
       /\b(analyze|analysis|holistic|audit|feasibility|cognitive\s+load|value\s+audit|stress\s+mitigation|cleanup\s+guide)\b/i,
       /\b(brainstorm|suggest|recommend|recommendations|propose|advise|advice|guide\s+me|talking\s+points|draft\s+|write\s+(?:me|an|a)\b|synthesize|flashcard|predict|forecast)\b/i,
       /\b(why\s+(?:am|is|are|did|do)|how\s+(?:can|should|do)\s+i|help\s+me\s+(?:decide|figure|improve|fix))\b/i,
-      /\b(generate\s+(?:\d+|a|an|my|some|actionable|high-impact)|create\s+\d+\s+(?:flashcard|milestone|task|subtask))\b/i
+      /\b(generate\b|create\s+\d+\s+(?:flashcard|milestone|task|subtask))\b/i
     ];
 
     for (const re of generativePatterns) {
@@ -262,13 +454,8 @@
   }
 
   function extractDate(str) {
-    if (!str) return null;
-    const lower = String(str).toLowerCase();
-    const iso = lower.match(/\b(\d{4}-\d{2}-\d{2})\b/);
-    if (iso) return iso[1];
-    if (/\btoday\b/.test(lower)) return todayIso();
-    if (/\btomorrow\b/.test(lower)) return tomorrowIso();
-    return null;
+    const parsed = parseCalendarDateQuery(str);
+    return (parsed && !parsed.invalidDate && !parsed.weekdayConflict) ? parsed.iso : null;
   }
 
   function hasAmbiguousDate(str) {
@@ -277,14 +464,122 @@
     return /\b(next\s+week|next\s+month|this\s+weekend|sometime|later|soon|one\s+day|eventually|tbd)\b/i.test(String(str));
   }
 
-  function findTaskMatches(db, query) {
-    const q = String(query || '').trim().toLowerCase();
+  function normalizeTitle(str) {
+    return String(str || '')
+      .replace(/[\u2018\u2019\u201B\u02BC]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[?!.,;:]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function editDistance(a, b) {
+    const s = String(a || '');
+    const t = String(b || '');
+    const m = s.length, n = t.length;
+    if (!m) return n;
+    if (!n) return m;
+    const dp = Array.from({ length: m + 1 }, (_, i) => new Array(n + 1).fill(0));
+    for (let i = 0; i <= m; i++) dp[i][0] = i;
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+        if (i > 1 && j > 1 && s[i - 1] === t[j - 2] && s[i - 2] === t[j - 1]) {
+          dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + cost);
+        }
+      }
+    }
+    return dp[m][n];
+  }
+
+  function findTaskMatches(db, query, opts = {}) {
+    const rawQ = String(query || '').trim();
+    const q = normalizeTitle(rawQ);
+    if (!q) return [];
     const all = db.tasks ? db.tasks.list() : [];
-    const exactId = all.filter(t => String(t.id) === String(query || '').trim());
+    const pool = opts.preferPending ? (all.filter(t => t.status !== 'done').length ? all.filter(t => t.status !== 'done') : all) : all;
+
+    // 1. Exact ID match
+    const exactId = all.filter(t => String(t.id) === rawQ);
     if (exactId.length === 1) return exactId;
-    const exactTitle = all.filter(t => (t.title || '').trim().toLowerCase() === q);
-    if (exactTitle.length > 0) return exactTitle;
-    return all.filter(t => (t.title || '').toLowerCase().includes(q));
+
+    // 2. Exact normalized title match (prefer pending tasks if archive also has same title)
+    const exactPending = all.filter(t => t.status !== 'done' && normalizeTitle(t.title) === q);
+    if (exactPending.length > 0) return exactPending;
+    const exactAll = all.filter(t => normalizeTitle(t.title) === q);
+    if (exactAll.length > 0) return exactAll;
+
+    // 3. Substring match on normalized titles
+    const subMatches = pool.filter(t => normalizeTitle(t.title).includes(q));
+    if (subMatches.length > 0) return subMatches;
+
+    // 4. Typo-tolerant token & phrase fuzzy matching
+    const qTokens = q.split(/\s+/).filter(Boolean);
+    const scored = [];
+    for (const t of pool) {
+      const normT = normalizeTitle(t.title);
+      if (!normT) continue;
+      const fullDist = editDistance(q, normT);
+      const maxFullDist = Math.max(1, Math.min(3, Math.floor(Math.max(q.length, normT.length) * 0.28)));
+      let score = Infinity;
+      if (fullDist <= maxFullDist) {
+        score = fullDist;
+      } else {
+        const tTokens = normT.split(/\s+/).filter(Boolean);
+        let matchedWords = 0;
+        let totalWordDist = 0;
+        for (const qw of qTokens) {
+          let bestW = Infinity;
+          for (const tw of tTokens) {
+            const d = tw.includes(qw) || qw.includes(tw) ? 0 : editDistance(qw, tw);
+            if (d < bestW) bestW = d;
+          }
+          const allowed = qw.length <= 3 ? 0 : (qw.length <= 6 ? 1 : 2);
+          if (bestW <= allowed) {
+            matchedWords++;
+            totalWordDist += bestW;
+          }
+        }
+        if (qTokens.length > 0 && matchedWords === qTokens.length) {
+          score = totalWordDist + 0.25 * Math.abs(tTokens.length - qTokens.length);
+        }
+      }
+      if (score < Infinity) scored.push({ task: t, score });
+    }
+    if (!scored.length) return [];
+    scored.sort((a, b) => a.score - b.score);
+    const best = scored[0].score;
+    // Return all plausibly close matches within 1 edit of best so caller clarifies on ambiguity
+    const close = scored.filter(s => s.score <= best + 1).map(s => s.task);
+    return close;
+  }
+
+  function stripConversationalPrefix(str) {
+    let cur = String(str || '').trim();
+    const leadRe = /^(?:hey|hi|hello|yo|ok(?:ay)?|greetings|tadashi|bro|buddy|please|pls|kindly|can\s+you(?:\s+please)?|could\s+you(?:\s+please)?|would\s+you(?:\s+please)?)(?:[\s,!:.-]+|$)/i;
+    for (let i = 0; i < 6; i++) {
+      const m = cur.match(leadRe);
+      if (!m) break;
+      const rest = cur.slice(m[0].length).trim();
+      if (!rest) return { greetingOnly: true, cleaned: '' };
+      cur = rest;
+    }
+    return { greetingOnly: false, cleaned: cur };
+  }
+
+  function cleanTaskTitleInput(rawTxt) {
+    let t = String(rawTxt || '').trim();
+    t = t.replace(/^(?:called|named|titled)\s+/i, '');
+    t = t.replace(/^(?:due|for|on)\s+(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/i, '').trim();
+    t = t.replace(/\s+(?:due|for|on)\s+(?:today|tomorrow|\d{4}-\d{2}-\d{2})$/i, '').trim();
+    t = t.replace(/\b(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/ig, '').replace(/\s{2,}/g, ' ').trim();
+    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+      t = t.slice(1, -1).trim();
+    }
+    return t;
   }
 
   function gateDestructiveAction(summary, commandRaw, options) {
@@ -702,18 +997,30 @@
       raw = confirmPrefix[1].trim();
       effectiveOpts = { ...options, confirmed: true };
     }
+    const prefixCheck = stripConversationalPrefix(raw);
+    if (prefixCheck.greetingOnly) {
+      return {
+        handled: true,
+        status: 'handled',
+        mode: 'greeting',
+        reply: 'Ready, **Master**. Show your day, add a task, or mark it done locally with no API key. Use **Ask AI** only when you want Gemini or Qwen to plan or generate.'
+      };
+    }
+    if (prefixCheck.cleaned) {
+      raw = prefixCheck.cleaned;
+    }
     const lower = raw.toLowerCase();
     const activeDomain = effectiveOpts.activeDomainId ? (resolveDomainId(effectiveOpts.activeDomainId) || effectiveOpts.activeDomainId) : null;
     const onToolCall = effectiveOpts.onToolCall;
     const db = getDB();
 
-    // 1. Greetings / Help (always zero-API)
-    if (/^(hi|hello|hey|greetings|hola|howdy|sup|good (morning|afternoon|evening))\b/i.test(lower)) {
+    // 1. Standalone Greetings / Help (always zero-API; greetings with a command already stripped above)
+    if (/^(?:good\s+(?:morning|afternoon|evening)|how\s+are\s+you)(?:[?!.]*)$/i.test(lower)) {
       return {
         handled: true,
         status: 'handled',
         mode: 'greeting',
-        reply: 'Ready, **Master**. Show your day, add a task, or mark it done locally with no API key. Use **Ask AI** only when you want Gemini to plan or generate.'
+        reply: 'Ready, **Master**. Show your day, add a task, or mark it done locally with no API key. Use **Ask AI** only when you want AI to plan or generate.'
       };
     }
     if (/^(help|commands|what can you do without api)\b/i.test(lower)) {
@@ -723,32 +1030,74 @@
         mode: 'help',
         reply: [
           '### Local Zero-API Controls (All 24 Domains)',
-          '- **Daily Loop:** `"show today"`, `"show my day"`, `"add task <title>"`, `"done task <title/id>"`, `"undo"`',
-          '- **Read / Take Data Out:** `"show tasks"`, `"my finances"`, `"bike status"`, `"show water"`, `"list contacts"`, `"show updates"`, `"connect status"`, `"export tasks"`',
-          '- **Input / Update Data In:** `"spent 250 on lunch"`, `"drank 500ml water"`, `"log workout Push Day 45m"`, `"mood 4"`, `"buy oats"`, `"save note Title: body"`, `"morning done hydrate"`, `"log fuel 5L 550"`, `"remember <fact>"`',
-          '- **Ask AI (Uses Gemini):** Click **Ask AI** when you want planning, rescheduling, or analysis.'
+          '- **Daily Loop:** `"show today"`, `"tomorrow"`, `"add a task called <title>"`, `"<title> is done"`, `"done task <title>"`, `"undo"`',
+          '- **Read / Take Data Out:** `"show my tasks"`, `"kal ke tasks dikhao"`, `"Saturday, Dec 5, 2026"`, `"my finances"`, `"bike status"`, `"export tasks"`',
+          '- **Input / Update Data In:** `"spent 250 on lunch"`, `"drank 500ml water"`, `"log workout Push Day 45m"`, `"mood 4"`, `"buy oats"`, `"save note Title: body"`, `"morning done hydrate"`, `"remember <fact>"`',
+          '- **Ask AI (Optional):** Click **Ask AI** when you want Qwen or Gemini to plan, reschedule, or analyze.'
         ].join('\n')
       };
     }
 
-    // Bare "today" / "my day" / "show my day" / "show today"
-    if (/^(?:show\s+)?(?:my\s+day|today)$/i.test(lower)) {
+    // Bare "today" / "my day" / "show my day" / "show today" / "aaj ka schedule"
+    if (/^(?:show\s+|what(?:'s|\s+is)\s+)?(?:my\s+day|today(?:'s)?(?:\s+schedule|\s+agenda)?|aaj\s+ka\s+schedule)(?:\?)?$/i.test(lower)) {
       if (!db) return { handled: false, status: 'unsupported', reason: 'no_db' };
-      const text = readDomainData('home');
-      emitTool(onToolCall, 'get_domain_data', { domain: 'home' }, { ok: true, result: text });
+      const parsedToday = { iso: todayIso(), meta: dateMetaForIso(todayIso()), weekdayConflict: false };
+      const text = buildDateAgendaResponse(db, parsedToday, 'schedule');
+      emitTool(onToolCall, 'get_domain_data', { domain: 'calendar', date: parsedToday.iso }, { ok: true, result: text });
       return { handled: true, status: 'handled', domain: 'home', mode: 'read', reply: text };
     }
 
-    // 2. Generative / complex thinking check — NEVER auto-executed locally; must go via Ask AI
+    // 2. Validate explicit calendar weekday conflicts BEFORE any read/AI/write
+    const parsedDate = parseCalendarDateQuery(raw);
+    if (parsedDate && parsedDate.invalidDate) {
+      return {
+        handled: true,
+        status: 'needs_clarification',
+        needsClarification: true,
+        domain: 'calendar',
+        mode: 'clarify',
+        reply: `That calendar date (\`${parsedDate.rawIso}\`) does not exist. Please check the day and month.`
+      };
+    }
+    if (parsedDate && parsedDate.weekdayConflict) {
+      const expectedWd = parsedDate.meta.weekday;
+      const altPrev = addDaysIso(parsedDate.iso, -1);
+      const altNext = addDaysIso(parsedDate.iso, 1);
+      const altMatch = (altPrev && altPrev.weekday === parsedDate.statedWeekday) ? altPrev : ((altNext && altNext.weekday === parsedDate.statedWeekday) ? altNext : null);
+      return {
+        handled: true,
+        status: 'needs_clarification',
+        needsClarification: true,
+        domain: 'calendar',
+        mode: 'clarify',
+        reply: `⚠️ Date conflict (Asia/Kolkata): **${parsedDate.meta.iso}** is **${expectedWd}**, not **${parsedDate.statedWeekday}**. Did you mean **${parsedDate.meta.fullLabel}**${altMatch ? ` or **${altMatch.fullLabel}**` : ''}?`
+      };
+    }
+
+    // 3. Generative / complex thinking check — NEVER auto-executed locally; must go via Ask AI
     if (!effectiveOpts.forceLocal && isGenerativeOrComplex(raw)) {
       return { handled: false, status: 'ask_ai_recommended', reason: 'generative_or_complex' };
+    }
+
+    // 4. Deterministic Date-Scoped Calendar & Tasks Lookup (Asia/Kolkata)
+    if (db && parsedDate) {
+      const isMutationOrAiPrefix = /^(?:add|create|new|todo|remind|done|complete|finish|mark|delete|remove|log|spent|paid|expense|income|earned|set|update|remember|forget|buy|shop|schedule\s+(?!for\b|on\b|of\b|today\b|tomorrow\b|kal\b|aaj\b|$)|confirm|plan|reschedule|optimize|replan|generate|suggest|brainstorm|draft|analyze)\b/i.test(lower);
+      if (!isMutationOrAiPrefix && (
+        /\b(show|list|get|read|view|display|check|tell\s+me|what(?:'s|\s+is|\s+are)|dikhao|batao|tasks?|todos?|kaam|calendar|schedule|agenda|timetable|events?|day|tomorrow|kal|aaj)\b/i.test(lower) ||
+        /^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{4}-\d{2}-\d{2})/i.test(lower)
+      )) {
+        const asksTasksOnly = /\b(tasks?|todos?|kaam)\b/i.test(lower) && !/\b(calendar|schedule|events?|timetable|agenda|day)\b/i.test(lower);
+        const text = buildDateAgendaResponse(db, parsedDate, asksTasksOnly ? 'tasks' : 'schedule');
+        emitTool(onToolCall, 'get_domain_data', { domain: asksTasksOnly ? 'tasks' : 'calendar', date: parsedDate.iso }, { ok: true, result: text });
+        return { handled: true, status: 'handled', domain: asksTasksOnly ? 'tasks' : 'calendar', mode: 'read', reply: text };
+      }
     }
 
     if (!db) {
       return { handled: false, status: 'unsupported', reason: 'no_db' };
     }
 
-    // 3. Undo
+    // 4. Undo
     if (/^(undo|undo last( action)?|revert( last)?)$/i.test(lower)) {
       const ok = typeof db.undo === 'function' ? db.undo() : false;
       const msg = ok ? '↩️ Last database change undone cleanly.' : 'Nothing to undo in local history.';
@@ -756,7 +1105,7 @@
       return { handled: true, status: 'handled', domain: activeDomain || 'home', mode: 'mutation', reply: msg };
     }
 
-    // 4. Clear mock data (Destructive -> confirmation required)
+    // 5. Clear mock data (Destructive -> confirmation required)
     if (/^clear\s+mock\s+data$/i.test(lower)) {
       const gate = gateDestructiveAction('Clear all mock seed items across domains', raw, effectiveOpts);
       if (!gate.allowed) return gate.response;
@@ -1293,13 +1642,90 @@
     }
 
     // --- TASKS (04) ---
-    const taskDone = raw.match(/^(?:done|complete|finish|mark\s+(?:task\s+)?done|check\s+off)\s*(?:task\s+)?(.*)$/i);
-    if (taskDone && db.tasks) {
-      const q = (taskDone[1] || '').trim();
+    let taskDoneQuery = null;
+    let isTaskDoneCommand = false;
+    const isTaskNonDonePrefix = /^(?:add|create|new|todo|remind|delete|remove)\b/i.test(lower);
+    const infixMarkDone = raw.match(/^mark\s+(?:the\s+task\s+|task\s+)?(.+?)\s+(?:as\s+)?(?:done|complete(?:d)?|finished)$/i);
+    const strongSuffixDone = !isTaskNonDonePrefix
+      ? raw.match(/^(?:task\s+)?(.+?)\s+(?:is\s+(?:done|complete(?:d)?|finished)|done\s+ho\s+gay[ae]|complete\s+ho\s+gay[ae]|ho\s+gay[ae]|ho\s+gya|kar\s+diy[ae]|kr\s+diy[ae])$/i)
+      : null;
+    const prefixDone = raw.match(/^(?:done(?:\s+with)?|complete|finish|mark\s+(?:this\s+|the\s+)?(?:task\s+)?(?:done|complete(?:d)?)|check\s+off)\s*(?:task\s+)?(.*)$/i);
+    const weakSuffixDone = !isTaskNonDonePrefix
+      ? raw.match(/^(?:task\s+)?(.+?)\s+(?:(?:as\s+)?done|(?:as\s+)?completed)$/i)
+      : null;
+    if (infixMarkDone) {
+      isTaskDoneCommand = true;
+      taskDoneQuery = (infixMarkDone[1] || '').trim();
+    } else if (strongSuffixDone) {
+      isTaskDoneCommand = true;
+      taskDoneQuery = (strongSuffixDone[1] || '').trim();
+    } else if (prefixDone) {
+      isTaskDoneCommand = true;
+      taskDoneQuery = (prefixDone[1] || '').trim();
+      if (/^mark\s+this\s+task\s+(?:done|complete(?:d)?)$/i.test(lower)) {
+        taskDoneQuery = 'this task';
+      }
+    } else if (weakSuffixDone) {
+      isTaskDoneCommand = true;
+      taskDoneQuery = (weakSuffixDone[1] || '').trim();
+    }
+
+    if (isTaskDoneCommand && db.tasks) {
+      let q = String(taskDoneQuery || '').replace(/^["']|["']$/g, '').trim();
       if (!q) {
         return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: 'Which task should I mark done? Include the task title or ID.' };
       }
-      const matches = findTaskMatches(db, q);
+
+      // Resolve "this task" / selected pronoun strictly from an explicit selection — never guess first item
+      if (/^(?:this(?:\s+task)?|it|current\s+task|selected\s+task|yeh?\s+task)$/i.test(q)) {
+        const selId = effectiveOpts.selectedTaskId ?? (typeof globalScope._selectedTaskId !== 'undefined' ? globalScope._selectedTaskId : null);
+        if (selId === null || selId === undefined || selId === '') {
+          return {
+            handled: true,
+            status: 'needs_clarification',
+            needsClarification: true,
+            domain: 'tasks',
+            mode: 'clarify',
+            reply: 'No task is currently selected. Click a task first or specify its name (e.g. `"Buy milk is done"`).'
+          };
+        }
+        const selectedTask = db.tasks.get(selId);
+        if (!selectedTask) {
+          return {
+            handled: true,
+            status: 'needs_clarification',
+            needsClarification: true,
+            domain: 'tasks',
+            mode: 'clarify',
+            reply: `Selected task (id: \`${selId}\`) was not found. Name the task to mark done.`
+          };
+        }
+        if (selectedTask.status === 'done') {
+          return {
+            handled: true,
+            ok: true,
+            status: 'handled',
+            alreadyDone: true,
+            domain: 'tasks',
+            mode: 'mutation',
+            data: selectedTask,
+            reply: `✅ **${selectedTask.title}** is already marked done.`
+          };
+        }
+        const updated = db.tasks.markDone(selectedTask.id);
+        const saveSt = typeof db.getLastSaveStatus === 'function' ? db.getLastSaveStatus() : { ok: true };
+        if (!saveSt.ok || !updated) {
+          emitTool(onToolCall, 'manage_tasks', { action: 'mark_done', id: selectedTask.id }, { ok: false, error: saveSt.error || 'Save failed' });
+          return { handled: true, ok: false, status: 'error', domain: 'tasks', mode: 'error', reply: `Save failed: ${saveSt.error || 'Could not update task.'}` };
+        }
+        if (typeof globalScope._selectedTaskId !== 'undefined' && String(globalScope._selectedTaskId) === String(selectedTask.id)) {
+          globalScope._selectedTaskId = null;
+        }
+        emitTool(onToolCall, 'manage_tasks', { action: 'mark_done', id: selectedTask.id, title: updated.title }, { ok: true, result: updated });
+        return { handled: true, ok: true, status: 'handled', domain: 'tasks', mode: 'mutation', data: updated, reply: `✅ Marked task done: **${updated.title}**.` };
+      }
+
+      const matches = findTaskMatches(db, q, { preferPending: true });
       if (!matches.length) {
         return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: `No task matching "${q}" found.` };
       }
@@ -1312,13 +1738,33 @@
           candidates: matches,
           domain: 'tasks',
           mode: 'clarify',
-          reply: `Multiple tasks match "${q}":\n${listText}\nReply with \`done task <id>\` or a fuller title.`
+          reply: `Multiple tasks match "${q}":\n${listText}\nReply with \`done task <id>\` or the exact title.`
         };
       }
       const hit = matches[0];
-      db.tasks.markDone(hit.id);
-      emitTool(onToolCall, 'manage_tasks', { action: 'mark_done', id: hit.id }, { ok: true, result: hit });
-      return { handled: true, status: 'handled', domain: 'tasks', mode: 'mutation', reply: `✅ Marked task done: **${hit.title}**.` };
+      if (hit.status === 'done') {
+        return {
+          handled: true,
+          ok: true,
+          status: 'handled',
+          alreadyDone: true,
+          domain: 'tasks',
+          mode: 'mutation',
+          data: hit,
+          reply: `✅ **${hit.title}** is already marked done.`
+        };
+      }
+      const updated = db.tasks.markDone(hit.id);
+      const saveSt = typeof db.getLastSaveStatus === 'function' ? db.getLastSaveStatus() : { ok: true };
+      if (!saveSt.ok || !updated) {
+        emitTool(onToolCall, 'manage_tasks', { action: 'mark_done', id: hit.id }, { ok: false, error: saveSt.error || 'Save failed' });
+        return { handled: true, ok: false, status: 'error', domain: 'tasks', mode: 'error', reply: `Save failed: ${saveSt.error || 'Could not update task.'}` };
+      }
+      if (typeof globalScope._selectedTaskId !== 'undefined' && String(globalScope._selectedTaskId) === String(hit.id)) {
+        globalScope._selectedTaskId = null;
+      }
+      emitTool(onToolCall, 'manage_tasks', { action: 'mark_done', id: hit.id, title: updated.title }, { ok: true, result: updated });
+      return { handled: true, ok: true, status: 'handled', domain: 'tasks', mode: 'mutation', data: updated, reply: `✅ Marked task done: **${updated.title}**.` };
     }
     const taskDel = raw.match(/^(?:delete|remove)\s+task\s*(.*)$/i);
     if (taskDel && db.tasks) {
@@ -1348,7 +1794,7 @@
       db.tasks.delete(hit.id);
       return { handled: true, status: 'handled', domain: 'tasks', mode: 'mutation', reply: `🗑️ Deleted task: **${hit.title}**.` };
     }
-    const taskAdd = raw.match(/^(?:add\s+(?:a\s+)?(?:duplicate\s+)?task|create\s+(?:a\s+)?task|new\s+task|todo|remind\s+me\s+to)\s*:?\s*(.*)$/i);
+    const taskAdd = raw.match(/^(?:add\s+(?:a\s+)?(?:duplicate\s+)?task(?:\s+(?:called|named|titled))?|create\s+(?:a\s+)?task(?:\s+(?:called|named|titled))?|new\s+task(?:\s+(?:called|named|titled))?|todo|remind\s+me\s+to)\s*:?\s*(.*)$/i);
     if (taskAdd && db.tasks) {
       const allowDup = /\bduplicate\b/i.test(raw) || Boolean(effectiveOpts.allowDuplicate);
       const txt = (taskAdd[1] || '').trim();
@@ -1365,8 +1811,23 @@
           reply: `Date in "${txt}" is ambiguous. Specify \`today\`, \`tomorrow\`, or \`YYYY-MM-DD\`.`
         };
       }
-      const cleanTitle = txt.replace(/\b(today|tomorrow|\d{4}-\d{2}-\d{2})\b/ig, '').trim() || txt;
-      const existingDup = !allowDup && db.tasks.list('pending').find(t => (t.title || '').trim().toLowerCase() === cleanTitle.toLowerCase());
+      const parsedTaskDate = parseCalendarDateQuery(txt);
+      if (parsedTaskDate && parsedTaskDate.weekdayConflict) {
+        return {
+          handled: true,
+          status: 'needs_clarification',
+          needsClarification: true,
+          domain: 'tasks',
+          mode: 'clarify',
+          reply: `⚠️ Date conflict: **${parsedTaskDate.meta.iso}** is **${parsedTaskDate.meta.weekday}**, not **${parsedTaskDate.statedWeekday}**. Clarify before saving.`
+        };
+      }
+      const deadline = (parsedTaskDate && !parsedTaskDate.invalidDate) ? parsedTaskDate.iso : null;
+      const cleanTitle = cleanTaskTitleInput(txt);
+      if (!cleanTitle) {
+        return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: 'Please enter a clear task title before saving.' };
+      }
+      const existingDup = !allowDup && db.tasks.list('pending').find(t => normalizeTitle(t.title) === normalizeTitle(cleanTitle));
       if (existingDup) {
         return {
           handled: true,
@@ -1375,14 +1836,27 @@
           candidates: [existingDup],
           domain: 'tasks',
           mode: 'clarify',
-          reply: `A pending task named **${existingDup.title}** already exists (id: \`${existingDup.id}\`). Say \`add duplicate task ${txt}\` if you intentionally want a second copy.`
+          reply: `A pending task named **${existingDup.title}** already exists (id: \`${existingDup.id}\`). Say \`add duplicate task ${cleanTitle}\` if you intentionally want a second copy.`
         };
       }
-      const deadline = extractDate(txt);
       const priority = /\b(urgent|high)\b/i.test(txt) ? 'high' : (/\blow\b/i.test(txt) ? 'low' : 'medium');
-      const res = db.tasks.add({ title: txt, project: 'General', priority, ...(deadline ? { deadline } : {}) });
-      emitTool(onToolCall, 'manage_tasks', { action: 'add', title: txt, priority, deadline }, { ok: true, result: res });
-      return { handled: true, status: 'handled', domain: 'tasks', mode: 'mutation', reply: `✅ Added task: **${res.title}**${deadline ? ' (due ' + deadline + ')' : ''}.` };
+      const res = db.tasks.add({ title: cleanTitle, project: 'General', priority, ...(deadline ? { deadline } : {}) });
+      const saveSt = typeof db.getLastSaveStatus === 'function' ? db.getLastSaveStatus() : { ok: true };
+      const persisted = typeof db.verifyTaskPersisted === 'function' ? db.verifyTaskPersisted(res.id) : true;
+      if (!saveSt.ok || !persisted) {
+        emitTool(onToolCall, 'manage_tasks', { action: 'add', title: cleanTitle, priority, deadline }, { ok: false, error: saveSt.error || 'Persistence check failed' });
+        return { handled: true, ok: false, status: 'error', domain: 'tasks', mode: 'error', reply: `Save failed: ${saveSt.error || 'Could not confirm task was saved.'}` };
+      }
+      emitTool(onToolCall, 'manage_tasks', { action: 'add', title: res.title, priority, ...(deadline ? { deadline } : {}) }, { ok: true, result: res });
+      return {
+        handled: true,
+        ok: true,
+        status: 'handled',
+        domain: 'tasks',
+        mode: 'mutation',
+        data: res,
+        reply: `✅ Added task: **${res.title}**${deadline ? ' (due ' + deadline + ')' : ' (no due date)'}.`
+      };
     }
 
     // --- DESTRUCTIVE DELETES ACROSS OTHER DOMAINS (explicit confirmation gated) ---
@@ -1465,7 +1939,8 @@
       return { handled: true, domain: 'knowledge', mode: 'read', reply: text };
     }
 
-    const readMatch = raw.match(/^(?:show|list|get|read|view|display|check|tell\s+me|what(?:'s|\s+is|\s+are)|how\s+(?:much|many)|my)\s+(?:the\s+|my\s+|all\s+)?(.+?)(?:\?)?$/i);
+    const readMatch = raw.match(/^(?:show|list|get|read|view|display|check|tell\s+me|what(?:'s|\s+is|\s+are)|how\s+(?:much|many)|my)\s+(?:me\s+)?(?:the\s+|my\s+|all\s+)?(.+?)(?:\?)?$/i) ||
+      raw.match(/^(?:mere|mera|aaj\s+ke|aaj\s+ka)?\s*(.+?)\s+(?:dikhao|batao|bata\s+do|show\s+karo)(?:\?)?$/i);
     if (readMatch) {
       const phrase = readMatch[1].trim();
       const filter = /\bpending\b/i.test(phrase) ? 'pending' : (/\bdone\b|\bcompleted\b/i.test(phrase) ? 'done' : undefined);

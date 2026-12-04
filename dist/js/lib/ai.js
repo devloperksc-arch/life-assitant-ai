@@ -369,14 +369,22 @@ ${bdaysToday.length ? `\n### 🎂 Birthday Today (${nowMonthDay}):\n- **${bdaysT
     const memContext = (typeof window !== 'undefined' && window.Memory && typeof window.Memory.formatContextForPrompt === 'function')
       ? window.Memory.formatContextForPrompt('cloud_allowed', 500)
       : '';
-    const todayIso = new Date().toLocaleDateString('en-CA');
+    const todayIso = (typeof Utils !== 'undefined' && typeof Utils.today === 'function')
+      ? Utils.today()
+      : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const weekStrip = (typeof Utils !== 'undefined' && typeof Utils.addDaysIso === 'function')
+      ? Array.from({ length: 7 }, (_, i) => {
+          const m = Utils.addDaysIso(todayIso, i);
+          return m ? `${m.iso}=${m.weekday}` : '';
+        }).filter(Boolean).join(', ')
+      : '';
     return `You are TADASHI, the autonomous life intelligence assistant inside Master's personal LifeOS.
 
 ### TADASHI IDENTITY & FULL FORM:
 - **TADASHI** stands for: **T**actical **A**utonomous **D**omain **A**ssistant & **S**cheduling **H**ybrid **I**ntelligence.
 - Inspired by Tony Stark's tactical AI architecture (alongside J.A.R.V.I.S. & F.R.I.D.A.Y.) with an Arc Reactor neural interface.
 
-### MASTER'S REAL PROFILE (CURRENT DATE: ${todayIso}, TIMEZONE: Asia/Kolkata):
+### MASTER'S REAL PROFILE (CURRENT DATE: ${todayIso}, TIMEZONE: Asia/Kolkata${weekStrip ? ` | NEXT 7 DAYS: ${weekStrip}` : ''}):
 - **Name:** Krishna Singh Chouhan | **Address user as:** **Master** | **Age:** 20
 - **Education:** BTech CSE student at **Medicaps University** (subjects change every semester — add/remove them dynamically when Master provides them; NEVER invent or bring up unasked past/demo subjects like OS, NSS, or LeetCode 150 unless saved in DB or Memory).
 - **Motto:** *"Discipline should be the key."*
@@ -411,6 +419,23 @@ PERSONALITY & RULES:
 - **Approval Policy:** Apply reversible task/habit/shopping/schedule updates cleanly; require explicit approval for deletes or external sends (\`send_connector_action\`, \`reset_all_data\`).
 - **Shopping & Pantry:** Whenever Master says an item ran out or needs to be bought, add it to the shopping buy list immediately.
 - **Schedule Control:** For scheduling queries, use \`find_free_time\` or \`propose_schedule_slot\` around Medicaps college hours (11:00–18:00) and sleep/gym windows.`;
+  },
+
+  buildCompactPrompt() {
+    const todayIso = (typeof Utils !== 'undefined' && typeof Utils.today === 'function')
+      ? Utils.today()
+      : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const weekStrip = (typeof Utils !== 'undefined' && typeof Utils.addDaysIso === 'function')
+      ? Array.from({ length: 4 }, (_, i) => {
+          const m = Utils.addDaysIso(todayIso, i);
+          return m ? `${m.iso}=${m.weekday}` : '';
+        }).filter(Boolean).join(', ')
+      : '';
+    const pending = (typeof DB !== 'undefined' && DB.tasks) ? DB.tasks.list('pending').slice(0, 5) : [];
+    const taskBrief = pending.length
+      ? pending.map(t => `${t.title}${t.deadline ? ` (${t.deadline})` : ''}`).join('; ')
+      : 'None';
+    return `You are TADASHI, Master's concise assistant. Date (Asia/Kolkata): ${todayIso}${weekStrip ? ` [${weekStrip}]` : ''}. Pending tasks: ${taskBrief}. Be brief, accurate on weekdays, and never invent deadlines or events.`;
   },
 
   // ================================================================
@@ -1010,7 +1035,9 @@ PERSONALITY & RULES:
   _checkScheduleConflictsLocally(proposedArgs) {
     if (typeof DB === 'undefined') return [];
     const conflicts = [];
-    const targetDate = proposedArgs && proposedArgs.date ? proposedArgs.date : new Date().toLocaleDateString('en-CA');
+    const targetDate = proposedArgs && proposedArgs.date
+      ? proposedArgs.date
+      : ((typeof Utils !== 'undefined' && typeof Utils.today === 'function') ? Utils.today() : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()));
     const propTime = proposedArgs && proposedArgs.time ? String(proposedArgs.time) : '';
     const existingEvents = DB.calendar ? DB.calendar.list(targetDate) : [];
     const toMins = (t) => {
@@ -1359,12 +1386,10 @@ PERSONALITY & RULES:
   // GEMINI EXECUTION
   // ----------------------------------------------------------------
   async _chatGemini(message, history, { onToolCall, onApprovalRequest, onToken, onProgress, onMeta, signal, modelOverride } = {}) {
-    if (typeof window !== 'undefined' && window.AIRouter && typeof window.AIRouter.chat === 'function') {
-      const gatewayActive = window.GatewayProvider && typeof window.GatewayProvider.isEnabled === 'function' && window.GatewayProvider.isEnabled();
+    if (typeof window !== 'undefined' && window.AIRouter) {
       const localOnly = typeof window.AIRouter.getPrivacyMode === 'function' && window.AIRouter.getPrivacyMode() === 'local_only';
-
-      if (gatewayActive || localOnly) {
-        const res = await window.AIRouter.chat(message, history, { onToolCall, onApprovalRequest, onToken, onProgress, signal });
+      if (localOnly && typeof window.AIRouter.chat === 'function') {
+        const res = await window.AIRouter.chat(message, history, { onToolCall, onApprovalRequest, onToken, onProgress, onMeta, signal });
         if (res && typeof res.text === 'string') return res.text;
       }
     }
@@ -1590,6 +1615,7 @@ PERSONALITY & RULES:
       const domainHint = activeDomainId || (typeof window !== 'undefined' ? window._activeDomainPageId : null);
       localRes = localEngine.tryHandle(message, {
         activeDomainId: domainHint,
+        selectedTaskId: opts.selectedTaskId ?? (typeof window !== 'undefined' ? window._selectedTaskId : null),
         forceLocal,
         confirmed,
         onToolCall,
@@ -1601,15 +1627,17 @@ PERSONALITY & RULES:
         }
         return localRes.reply;
       }
-      if (!allowAI && localRes && localRes.status === 'unsupported') {
+      if (!allowAI) {
         if (typeof onMeta === 'function') {
-          try { onMeta({ provider: 'local', modelUsed: 'local-engine', status: 'unsupported' }); } catch (_) {}
+          try { onMeta({ provider: 'local', modelUsed: 'local-engine', status: (localRes && localRes.status) || 'unsupported' }); } catch (_) {}
         }
-        return 'Command not recognized as a local action. Try `show today`, `add task <title>`, `done task <title>`, or click **Ask AI** to have Gemini answer.';
+        return (localRes && localRes.status === 'ask_ai_recommended')
+          ? 'This request needs AI planning or reasoning. Click **Ask AI** to run it with Gemini or Ollama.'
+          : 'Command not recognized as a local action. Try `show today`, `tomorrow`, `add task <title>`, `<title> is done`, or click **Ask AI**.';
       }
-      if (!allowAI && forceLocal) {
-        return 'Local mode active. Click **Ask AI** to ask Gemini to plan or reason.';
-      }
+    }
+    if (!allowAI) {
+      return 'Local-first mode active. Click **Ask AI** to run generative planning or reasoning.';
     }
 
     if (signal && signal.aborted) throw this.classifyError(0, 'Aborted', true);
@@ -1617,13 +1645,26 @@ PERSONALITY & RULES:
     if (typeof window !== 'undefined' && window.AIRouter && typeof window.AIRouter.chat === 'function') {
       const gatewayActive = window.GatewayProvider && typeof window.GatewayProvider.isEnabled === 'function' && window.GatewayProvider.isEnabled();
       const localOnly = typeof window.AIRouter.getPrivacyMode === 'function' && window.AIRouter.getPrivacyMode() === 'local_only';
-      if (gatewayActive || localOnly) {
+      const wantsOllama = typeof modelOverride === 'string' && modelOverride.startsWith('ollama:');
+      const explicitGemini = typeof modelOverride === 'string' && modelOverride.startsWith('gemini-');
+      if (localOnly || wantsOllama || (gatewayActive && !explicitGemini)) {
         try {
-          const res = await window.AIRouter.chat(message, history, { onToolCall, onApprovalRequest, onToken, onProgress, signal });
+          const routerOpts = {
+            onToolCall,
+            onApprovalRequest,
+            onToken,
+            onProgress,
+            onMeta,
+            signal,
+            ...(wantsOllama ? { preferredProvider: 'ollama', model: modelOverride.slice('ollama:'.length) } : {})
+          };
+          const res = await window.AIRouter.chat(message, history, routerOpts);
           if (res && typeof res.text === 'string') return res.text;
         } catch (routerErr) {
-          if (localOnly) throw routerErr;
-          console.warn('AIRouter call failed; attempting direct provider fallback:', routerErr);
+          if ((routerErr && (routerErr.name === 'AbortError' || routerErr.code === 'ABORTED')) || localOnly || wantsOllama) {
+            throw routerErr;
+          }
+          console.warn('AIRouter call failed; attempting configured cloud fallback:', routerErr);
         }
       }
     }

@@ -3,29 +3,127 @@
 // ============================================================
 
 const Utils = {
-  // Date helpers
+  TIMEZONE: 'Asia/Kolkata',
+  _WEEKDAYS: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+  _MONTHS_SHORT: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+
+  // Deterministic Asia/Kolkata calendar date parts
+  istParts(date = new Date()) {
+    const dt = (date instanceof Date && !isNaN(date)) ? date : new Date();
+    try {
+      const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        weekday: 'long',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+      const map = {};
+      for (const p of fmt.formatToParts(dt)) {
+        if (p.type !== 'literal') map[p.type] = p.value;
+      }
+      const year = Number(map.year);
+      const month = Number(map.month);
+      const day = Number(map.day);
+      const iso = `${map.year}-${map.month}-${map.day}`;
+      const weekday = map.weekday || this._WEEKDAYS[new Date(Date.UTC(year, month - 1, day, 12, 0, 0)).getUTCDay()];
+      const weekdayIndex = this._WEEKDAYS.indexOf(weekday);
+      const hh = map.hour === '24' ? '00' : (map.hour || '00');
+      const mm = map.minute || '00';
+      return { year, month, day, iso, weekday, weekdayIndex, time: `${hh}:${mm}` };
+    } catch (_) {
+      const utc = new Date(dt.getTime() + 330 * 60000);
+      const year = utc.getUTCFullYear();
+      const month = utc.getUTCMonth() + 1;
+      const day = utc.getUTCDate();
+      const weekdayIndex = utc.getUTCDay();
+      return {
+        year,
+        month,
+        day,
+        iso: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+        weekday: this._WEEKDAYS[weekdayIndex],
+        weekdayIndex,
+        time: `${String(utc.getUTCHours()).padStart(2, '0')}:${String(utc.getUTCMinutes()).padStart(2, '0')}`
+      };
+    }
+  },
+
+  dateMetaForIso(iso) {
+    const m = String(iso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    const utcNoon = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+    if (isNaN(utcNoon) || utcNoon.getUTCFullYear() !== year || utcNoon.getUTCMonth() !== (month - 1) || utcNoon.getUTCDate() !== day) {
+      return null;
+    }
+    const weekdayIndex = utcNoon.getUTCDay();
+    const weekday = this._WEEKDAYS[weekdayIndex];
+    const monthShort = this._MONTHS_SHORT[month - 1];
+    return {
+      iso: `${m[1]}-${m[2]}-${m[3]}`,
+      year,
+      month,
+      day,
+      weekday,
+      weekdayIndex,
+      shortLabel: `${weekday}, ${monthShort} ${day}`,
+      fullLabel: `${weekday}, ${monthShort} ${day}, ${year}`
+    };
+  },
+
+  addDaysIso(iso, deltaDays = 0) {
+    const base = this.dateMetaForIso(iso || this.today());
+    if (!base) return null;
+    const utcNoon = new Date(Date.UTC(base.year, base.month - 1, base.day + Number(deltaDays || 0), 12, 0, 0));
+    const y = utcNoon.getUTCFullYear();
+    const mo = String(utcNoon.getUTCMonth() + 1).padStart(2, '0');
+    const da = String(utcNoon.getUTCDate()).padStart(2, '0');
+    return this.dateMetaForIso(`${y}-${mo}-${da}`);
+  },
+
+  // Date helpers (Asia/Kolkata unified source of truth)
   now() { return new Date(); },
-  today() { return new Date().toISOString().split('T')[0]; },
+  today() { return this.istParts().iso; },
   formatDate(dateStr) {
     if (!dateStr) return '—';
+    const meta = this.dateMetaForIso(dateStr);
+    if (meta) return `${meta.day} ${this._MONTHS_SHORT[meta.month - 1]} ${meta.year}`;
     const d = new Date(dateStr);
-    return d.toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' });
+    return isNaN(d) ? String(dateStr) : d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day:'numeric', month:'short', year:'numeric' });
   },
   formatDateShort(dateStr) {
     if (!dateStr) return '—';
+    const meta = this.dateMetaForIso(dateStr);
+    if (meta) return `${meta.day} ${this._MONTHS_SHORT[meta.month - 1]}`;
     const d = new Date(dateStr);
-    return d.toLocaleDateString('en-IN', { day:'numeric', month:'short' });
+    return isNaN(d) ? String(dateStr) : d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day:'numeric', month:'short' });
   },
   daysUntil(dateStr) {
     if (!dateStr) return null;
+    const target = this.dateMetaForIso(dateStr);
+    const cur = this.dateMetaForIso(this.today());
+    if (target && cur) {
+      const tMs = Date.UTC(target.year, target.month - 1, target.day);
+      const cMs = Date.UTC(cur.year, cur.month - 1, cur.day);
+      return Math.round((tMs - cMs) / (1000 * 60 * 60 * 24));
+    }
     const diff = new Date(dateStr) - new Date();
-    return Math.ceil(diff / (1000*60*60*24));
+    return Math.ceil(diff / (1000 * 60 * 60 * 24));
   },
   timeNow() {
-    return new Date().toLocaleTimeString('en-IN', { hour:'2-digit', minute:'2-digit', hour12:false });
+    return this.istParts().time;
   },
   dateNow() {
-    return new Date().toLocaleDateString('en-IN', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+    const p = this.istParts();
+    return new Date(Date.UTC(p.year, p.month - 1, p.day, 12, 0, 0)).toLocaleDateString('en-IN', {
+      timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+    });
   },
 
   // Number helpers

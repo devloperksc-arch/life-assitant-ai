@@ -598,6 +598,7 @@
     if (localEngine && typeof localEngine.tryHandle === 'function') {
       const localRes = localEngine.tryHandle(prompt, {
         activeDomainId: domainId,
+        selectedTaskId: window._selectedTaskId || null,
         onConfirmationRequest: (req) => {
           return typeof window.confirm === 'function'
             ? window.confirm(`Confirm destructive action?\n\n${req.action || req.command}\n\nClick Cancel to leave data unchanged.`)
@@ -753,7 +754,10 @@
     } else if (domainId === 'digital-life') {
       db.digitalLife.addSubscription({ name: title, amount: 499, period: 'Monthly' });
     } else if (domainId === 'calendar') {
-      db.calendar.add({ title: title, date: new Date().toISOString().split('T')[0], time: '12:00', domain: 'General' });
+      const todayIST = (typeof Utils !== 'undefined' && typeof Utils.today === 'function')
+        ? Utils.today()
+        : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+      db.calendar.add({ title: title, date: todayIST, time: '12:00', domain: 'General' });
     } else if (domainId === 'wellbeing') {
       const n = parseInt(title, 10);
       if (n >= 1 && n <= 5) db.wellbeing.setMood(n);
@@ -785,12 +789,26 @@
   };
 
   // Incremental row-level task toggler (avoids replacing entire DOM tree on routine toggle)
+  window.selectTaskRow = function (id) {
+    window._selectedTaskId = (window._selectedTaskId == id) ? null : id;
+    document.querySelectorAll('[data-task-row], [data-today-task-id]').forEach(el => {
+      const rowId = el.getAttribute('data-task-row') || el.getAttribute('data-today-task-id');
+      const active = window._selectedTaskId != null && String(rowId) === String(window._selectedTaskId);
+      el.classList.toggle('border-primary-container', active);
+      el.classList.toggle('ring-1', active);
+      el.classList.toggle('ring-primary-container/60', active);
+    });
+  };
+
   window.toggleTaskItem = function (id) {
     if (!window.DB) return;
     const task = window.DB.tasks.get(id);
     if (!task) return;
     const nextStatus = task.status === 'done' ? 'todo' : 'done';
     window.DB.tasks.update(id, { status: nextStatus });
+    if (nextStatus === 'done' && String(window._selectedTaskId) === String(id)) {
+      window._selectedTaskId = null;
+    }
     const row = document.querySelector(`[data-task-row="${id}"]`);
     const activeList = document.getElementById('tasks-active-queue-list');
     const doneList = document.getElementById('tasks-done-archive-list');
@@ -1392,12 +1410,12 @@
           </div>
           <div id="tasks-active-queue-list" class="space-y-2">
             ${todoTasks.length ? todoTasks.map(t => `
-              <div data-task-row="${t.id}" class="p-3 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 hover:border-primary-container/40 flex items-center justify-between gap-3 transition-colors">
+              <div data-task-row="${t.id}" onclick="if(event.target.tagName!=='INPUT'&&event.target.tagName!=='BUTTON'&&typeof selectTaskRow==='function')selectTaskRow(${t.id});" class="p-3 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/20 hover:border-primary-container/40 flex items-center justify-between gap-3 transition-colors cursor-pointer">
                 <div class="flex items-center gap-3 min-w-0">
                   <input type="checkbox" onchange="toggleTaskItem(${t.id})" class="w-4 h-4 rounded bg-surface-container border-outline-variant/40 text-primary-container focus:ring-0 cursor-pointer" />
                   <div class="min-w-0">
                     <p class="task-row-title text-xs font-semibold text-white truncate">${Utils.escapeHtml(t.title)}</p>
-                    <p class="text-[10px] text-outline font-mono">${Utils.escapeHtml(t.project || 'General')} · Due: ${Utils.escapeHtml(t.deadline || 'Today')}</p>
+                    <p class="text-[10px] text-outline font-mono">${Utils.escapeHtml(t.project || 'General')}${t.deadline ? ' · Due: ' + Utils.escapeHtml(t.deadline) : ' · No due date'}</p>
                   </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
