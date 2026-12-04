@@ -13,6 +13,7 @@ const PRECACHE_ASSETS = [
   './js/data.js',
   './js/db.js',
   './js/utils.js',
+  './js/assistant/local-command-engine.js',
   './js/lib/ai.js',
   './js/lib/voice.js',
   './js/domain-pages.js',

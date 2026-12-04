@@ -83,6 +83,7 @@
     }
     const domainId = normalizeDomainId(id);
     currentDomainId = domainId;
+    if (typeof window !== 'undefined') window._activeDomainPageId = domainId;
 
     // Desktop view switching: unconditionally activate #view-domain-page
     if (typeof window.switchTab === 'function') {
@@ -249,11 +250,11 @@
             <h3 class="text-base font-semibold text-white">TADASHI AI Autonomous Copilot · ${domain.name}</h3>
           </div>
           <span class="text-[10px] font-mono px-2.5 py-1 rounded-full bg-secondary-container/30 text-secondary border border-secondary/40 font-semibold tracking-wider">
-            AI-EDITABLE &amp; PERSISTENT
+            LOCAL I/O + AI COPILOT
           </span>
         </div>
         <p class="text-xs text-outline font-mono mb-4">
-          TADASHI has full programmatic agency over this domain. Trigger autonomous optimizations below or provide direct natural language instructions.
+          Data input, edits &amp; retrieval run locally across all 24 domains with zero API key needed. Generative planning &amp; rescheduling use your AI key.
         </p>
 
         <!-- Domain-Specific AI Quick Actions -->
@@ -261,11 +262,11 @@
           ${getDomainAIActionButtons(domainId)}
         </div>
 
-        <!-- AI Input Form -->
+        <!-- AI / Local Command Form -->
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
             <span class="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-primary-container text-[18px]">chat</span>
-            <input type="text" id="domain-ai-prompt-${domainId}" placeholder="Instruct TADASHI to add, update, reschedule, or rebalance this domain..." 
+            <input type="text" id="domain-ai-prompt-${domainId}" placeholder="Add/read data locally (zero API) or ask AI to reschedule/plan..." 
                    class="w-full bg-surface-container-lowest/80 border border-outline-variant/30 focus:border-primary-container rounded-xl pl-10 pr-4 py-3 text-xs text-white placeholder:text-outline/50 font-mono outline-none transition-colors"
                    onkeydown="if(event.key==='Enter') executeDomainAIPrompt('${domainId}')" />
           </div>
@@ -274,6 +275,7 @@
             <span class="material-symbols-outlined text-[16px]">send</span>
           </button>
         </div>
+        <div id="domain-ai-output-${domainId}" class="${(_domainOutputCache && _domainOutputCache[domainId]) ? '' : 'hidden '}mt-3 p-3.5 rounded-xl bg-surface-container-lowest/90 border border-primary-container/25 text-xs font-mono text-on-surface whitespace-pre-wrap break-words">${(_domainOutputCache && _domainOutputCache[domainId]) ? Utils.escapeHtml(_domainOutputCache[domainId]) : ''}</div>
       </div>
     `;
 
@@ -547,7 +549,23 @@
     executeDomainAIPrompt(domainId);
   };
 
-  // Execute prompt typed into input
+  const _domainOutputCache = {};
+
+  function _setDomainOutput(domainId, text) {
+    _domainOutputCache[domainId] = text || '';
+    const box = document.getElementById(`domain-ai-output-${domainId}`);
+    if (box) {
+      if (text) {
+        box.textContent = text;
+        box.classList.remove('hidden');
+      } else {
+        box.textContent = '';
+        box.classList.add('hidden');
+      }
+    }
+  }
+
+  // Execute prompt typed into input (Local deterministic first; AI strictly for generative/complex)
   window.executeDomainAIPrompt = async function (domainId) {
     const inputEl = document.getElementById(`domain-ai-prompt-${domainId}`);
     if (!inputEl) return;
@@ -557,71 +575,64 @@
       return;
     }
 
-    if (typeof window.showToast === 'function') {
-      window.showToast(`🧠 TADASHI AI processing: "${prompt.slice(0, 35)}..."`);
+    const localEngine = window.LocalCommandEngine;
+    if (localEngine && typeof localEngine.tryHandle === 'function') {
+      const localRes = localEngine.tryHandle(prompt, { activeDomainId: domainId });
+      if (localRes && localRes.handled) {
+        _setDomainOutput(domainId, localRes.reply || 'Done.');
+        inputEl.value = '';
+        if (window.Voice && typeof window.Voice.speak === 'function' && localRes.mode === 'mutation') {
+          window.Voice.speak(String(localRes.reply || '').replace(/[*#`_]/g, '').slice(0, 120));
+        }
+        if (typeof window.showToast === 'function') {
+          window.showToast(`⚡ Local update on ${domainId} (no API call)`);
+        }
+        renderDomainPage(domainId);
+        return;
+      }
     }
 
-    // Call AI engine if available
+    if (typeof window.showToast === 'function') {
+      window.showToast(`🧠 Generative AI processing: "${prompt.slice(0, 35)}..."`);
+    }
+
     try {
       if (window.AI && typeof window.AI.chat === 'function') {
-        const reply = await window.AI.chat(prompt, window.chatHistory || []);
+        const reply = await window.AI.chat(prompt, window.chatHistory || [], { activeDomainId: domainId });
+        _setDomainOutput(domainId, reply);
         if (window.Voice && typeof window.Voice.speak === 'function') {
           window.Voice.speak(reply.slice(0, 140));
         }
         if (typeof window.showToast === 'function') {
-          window.showToast(`✨ TADASHI executed AI action on ${domainId}!`);
+          window.showToast(`✨ TADASHI AI completed response for ${domainId}`);
         }
       } else {
-        // Simulated AI execution with live DB update
-        executeSimulatedAIAction(domainId, prompt);
+        throw new Error('AI provider not initialized. Local Data IN & OUT commands remain available.');
       }
     } catch (err) {
-      console.warn('AI execution error, applying fallback DB mutation:', err);
-      executeSimulatedAIAction(domainId, prompt);
+      console.warn('Generative AI unavailable for complex prompt:', err);
+      const errMsg = (err && err.message) ? err.message : 'AI key required only for generative planning or rescheduling.';
+      _setDomainOutput(domainId, `ℹ️ Generative AI requires an API key: ${errMsg}\n\nTip: All 24-domain data input & output (add, log, show, export, mark done) works offline with no API key.`);
+      if (typeof window.showToast === 'function') {
+        window.showToast('Generative prompt requires AI API key; local data I/O works offline.');
+      }
     }
 
     inputEl.value = '';
-    // Re-render current domain page to show updated progress & records!
     setTimeout(() => {
       renderDomainPage(domainId);
-    }, 400);
+    }, 250);
   };
 
-  // Simulated fallback that updates DB directly
+  // Safe local fallback helper kept for legacy callers
   function executeSimulatedAIAction(domainId, prompt) {
-    const p = prompt.toLowerCase();
-    const db = window.DB;
-    if (!db) return;
-
-    if (domainId === 'tasks') {
-      db.tasks.add({ title: 'AI: ' + prompt.slice(0, 40), project: 'LifeOS', priority: 'high' });
-    } else if (domainId === 'goals') {
-      const goals = db.goals.list();
-      if (goals.length > 0) {
-        db.goals.update(goals[0].id, { progress: Math.min(100, (goals[0].progress || 50) + 10) });
+    if (window.LocalCommandEngine && typeof window.LocalCommandEngine.tryHandle === 'function') {
+      const res = window.LocalCommandEngine.tryHandle(prompt, { activeDomainId: domainId, forceLocal: true });
+      if (res && res.handled) {
+        _setDomainOutput(domainId, res.reply || '');
+        if (typeof window.showToast === 'function') window.showToast(`⚡ Updated ${domainId} locally!`);
+        return res;
       }
-    } else if (domainId === 'fitness') {
-      db.fitness.logWorkout({ name: 'Push Day (AI Optimized)', duration: 55, calories: 540 });
-    } else if (domainId === 'nutrition') {
-      db.nutrition.setWater(3.0);
-      db.nutrition.logMeal({ name: 'High-Protein Shake (AI)', calories: 340, protein: 36, carbs: 22, fats: 4 });
-    } else if (domainId === 'finance') {
-      db.finance.addTransaction({ name: 'Expense (AI Categorized)', amount: -450, category: 'Groceries' });
-    } else if (domainId === 'shopping') {
-      db.shopping.addGrocery('Greek Yogurt & Oats (AI)');
-    } else if (domainId === 'study') {
-      db.study.logSession({ subject: 'Artificial Intelligence', duration: 45, topic: 'A* Heuristic Search' });
-    } else if (domainId === 'routines') {
-      db.routines.markDone('morning', 'Hydrate 500ml');
-      db.routines.markDone('morning', 'Sunlight exposure');
-    } else if (domainId === 'wellbeing') {
-      db.wellbeing.setMood(5);
-    } else if (domainId === 'travel') {
-      db.travel.togglePacking('Goa Trip', 'Swimwear & Beach Towel');
-    }
-
-    if (typeof window.showToast === 'function') {
-      window.showToast(`✨ TADASHI AI: Updated ${domainId} in LocalStorage!`);
     }
   }
 
@@ -675,11 +686,35 @@
     } else if (domainId === 'knowledge') {
       db.knowledge.add({ title: title, content: 'Captured via TADASHI LifeOS', tags: ['general'] });
     } else if (domainId === 'routines') {
-      db.routines.addStep('morning', title);
+      db.routines.addStep('morning', { task: title });
     } else if (domainId === 'digital-life') {
-      db.digitalLife.addSubscription({ name: title, cost: 499, cycle: 'Monthly' });
+      db.digitalLife.addSubscription({ name: title, amount: 499, period: 'Monthly' });
     } else if (domainId === 'calendar') {
-      db.calendar.add({ title: title, time: '12:00', domain: 'General' });
+      db.calendar.add({ title: title, date: new Date().toISOString().split('T')[0], time: '12:00', domain: 'General' });
+    } else if (domainId === 'wellbeing') {
+      const n = parseInt(title, 10);
+      if (n >= 1 && n <= 5) db.wellbeing.setMood(n);
+      else db.wellbeing.logBreak({ type: title, duration: 15 });
+    } else if (domainId === 'home') {
+      db.tasks.add({ title: title, project: 'Priority', priority: 'high' });
+    } else if (domainId === 'tadashi') {
+      if (window.Memory && typeof window.Memory.add === 'function') window.Memory.add('fact', title, 'user_local');
+    } else if (domainId === 'analytics') {
+      const val = parseFloat(title);
+      if (!isNaN(val)) db.user.update({ lifeScore: Math.max(0, Math.min(100, Math.round(val))) });
+    } else if (domainId === 'updates') {
+      if (db.updates && db.updates.recordUpdate) db.updates.recordUpdate({ description: title });
+    } else if (domainId === 'connect') {
+      if (title.startsWith('http')) {
+        try {
+          if (window.TadashiLocalStore) window.TadashiLocalStore.setItem('tadashi_pc_gateway_url', title);
+          else localStorage.setItem('tadashi_pc_gateway_url', title);
+        } catch (_) {}
+      } else if (window.SyncEngine && typeof window.SyncEngine.pushConnectTranscript === 'function') {
+        window.SyncEngine.pushConnectTranscript(title, { isFinal: true });
+      }
+    } else if (domainId === 'settings') {
+      if (typeof window.openApiKeyModal === 'function') window.openApiKeyModal();
     }
 
     if (typeof window.showToast === 'function') {

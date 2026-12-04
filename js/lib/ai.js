@@ -1379,7 +1379,19 @@ PERSONALITY & RULES:
   // ================================================================
   // MAIN CHAT — with multi-provider dispatch & automatic resilient failover
   // ================================================================
-  async chat(message, history, { onToolCall, onApprovalRequest } = {}) {
+  async chat(message, history, { onToolCall, onApprovalRequest, activeDomainId, bypassLocal, forceLocal } = {}) {
+    // 0. Deterministic Local Data IN/OUT Engine (All 24 domains — ZERO API key needed!)
+    const localEngine = (typeof window !== 'undefined' && window.LocalCommandEngine)
+      ? window.LocalCommandEngine
+      : (typeof LocalCommandEngine !== 'undefined' ? LocalCommandEngine : null);
+    if (!bypassLocal && localEngine && typeof localEngine.tryHandle === 'function') {
+      const domainHint = activeDomainId || (typeof window !== 'undefined' ? window._activeDomainPageId : null);
+      const localRes = localEngine.tryHandle(message, { activeDomainId: domainHint, forceLocal, onToolCall });
+      if (localRes && localRes.handled) {
+        return localRes.reply;
+      }
+    }
+
     // 1. Transparently check AIRouter when Gateway is explicitly enabled
     if (typeof window !== 'undefined' && window.AIRouter && typeof window.AIRouter.chat === 'function') {
       const gatewayActive = window.GatewayProvider && typeof window.GatewayProvider.isEnabled === 'function' && window.GatewayProvider.isEnabled();
@@ -1416,7 +1428,7 @@ PERSONALITY & RULES:
       if (/^(summary|daily summary|status|aaj ka summary|today summary|tldr)\b/i.test(lower)) {
         return this.getSummaryContent();
       }
-      throw new Error('No AI provider API key configured. Click "Configure AI Key" to connect Google Gemini, OpenAI (ChatGPT), or Anthropic Claude, or paste your API key directly here in chat.');
+      throw new Error('This looks like a generative, planning, or rescheduling request that uses an AI model. All 24 domains already support instant data input & retrieval locally with no API key! To unlock generative planning, click "Configure AI Key" or paste your API key.');
     }
 
     // Try primary active provider
