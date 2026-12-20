@@ -2987,11 +2987,16 @@
     }
 
     let _activeCopilotAbort = null;
+    let _activeRequestSeq = 0;
 
     function stopTadashiRequest() {
+      _activeRequestSeq++;
       if (_activeCopilotAbort) {
         try { _activeCopilotAbort.abort(); } catch (_) {}
         _activeCopilotAbort = null;
+      }
+      if (window.Voice && typeof window.Voice.stopSpeaking === 'function') {
+        try { window.Voice.stopSpeaking(); } catch (_) {}
       }
       const stopBtn = document.getElementById('copilot-stop-btn');
       if (stopBtn) stopBtn.classList.add('hidden');
@@ -3146,6 +3151,7 @@
 
       // ---- EXPLICIT ASK AI PATH (Streaming + Stop + Model Label + Honest Errors) ----
       stopTadashiRequest();
+      const mySeq = ++_activeRequestSeq;
       const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       _activeCopilotAbort = abortCtrl;
       input.disabled = true;
@@ -3198,17 +3204,20 @@
           modelOverride: chosenModel,
           signal: abortCtrl ? abortCtrl.signal : undefined,
           onProgress: (txt) => {
+            if (mySeq !== _activeRequestSeq) return;
             if (statusLabelEl) statusLabelEl.textContent = txt;
           },
           onToken: (_delta, acc, meta) => {
+            if (mySeq !== _activeRequestSeq) return;
             if (meta && meta.modelUsed && modelLabelEl) {
               modelLabelEl.textContent = meta.wasFallback ? `${meta.modelUsed} (fallback)` : meta.modelUsed;
             }
             if (statusLabelEl) statusLabelEl.textContent = 'Streaming...';
             paintStreamText(acc);
           },
-          onMeta: (meta) => { finalMeta = meta; },
+          onMeta: (meta) => { if (mySeq === _activeRequestSeq) finalMeta = meta; },
           onToolCall: (toolName, args, result) => {
+            if (mySeq !== _activeRequestSeq) return;
             if (window.ReactorUI) {
               const label = (TOOL_LABELS[toolName] && TOOL_LABELS[toolName].label) || toolName;
               window.ReactorUI.setState('executing', 'Executing ' + label + '...');
@@ -3217,6 +3226,7 @@
             _refreshDashboardStats();
           },
           onApprovalRequest: (proposal) => {
+            if (mySeq !== _activeRequestSeq) return Promise.resolve(false);
             return new Promise((resolve) => {
               if (window.ReactorUI && typeof window.ReactorUI.renderProposalCard === 'function') {
                 window.ReactorUI.setState('awaiting_approval', 'Awaiting approval: ' + (proposal.title || proposal.tool));
@@ -3231,6 +3241,7 @@
         });
 
         if (streamRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(streamRaf); streamRaf = null; }
+        if (mySeq !== _activeRequestSeq || (abortCtrl && abortCtrl.signal.aborted)) return;
         if (bodyEl) bodyEl.innerHTML = Utils.md(aiReply);
         if (finalMeta && modelLabelEl) {
           modelLabelEl.textContent = finalMeta.wasFallback
@@ -3246,7 +3257,7 @@
         saveChatHistory();
         chatFeed.scrollTop = chatFeed.scrollHeight;
 
-        if (window.Voice && window.Voice.isVoiceOutputEnabled()) {
+        if (window.Voice && window.Voice.isVoiceOutputEnabled() && mySeq === _activeRequestSeq) {
           Voice.speak(aiReply);
         } else {
           if (window.ReactorUI) window.ReactorUI.setState('idle', 'Response delivered');
@@ -3259,7 +3270,7 @@
             bodyEl.innerHTML = Utils.md((latestStreamText || '') + '\n\n*⏹ Stopped by user — no tools or changes were applied.*');
           }
           if (window.ReactorUI) window.ReactorUI.setState('idle', 'Stopped by user');
-        } else {
+        } else if (mySeq === _activeRequestSeq) {
           streamDiv.remove();
           if (window.ReactorUI) window.ReactorUI.setState('error', err.message);
           const errDiv = document.createElement('div');
@@ -4063,6 +4074,7 @@
           try {
             const aiReply = await AI.chat(finalText, chatHistory, {
               allowAI: false,
+              selectedTaskId: window._selectedTaskId || null,
               onConfirmationRequest: (req) => window.confirm(`Confirm destructive action?\n\n${req.action || req.command}\n\nCancel leaves data unchanged.`),
               onApprovalRequest: (proposal) => {
                 return new Promise((resolve) => {
@@ -4078,11 +4090,13 @@
                 });
               }
             });
+            if (!isVoiceCallActive) return;
             chatHistory.push({ role: 'user', content: finalText });
             chatHistory.push({ role: 'tadashi', content: aiReply });
             if (chatHistory.length > 40) chatHistory = chatHistory.slice(-40);
             window.chatHistory = chatHistory;
             saveChatHistory();
+            _refreshDashboardStats();
 
             if (transcriptEl) transcriptEl.innerHTML = `<span class="text-tertiary font-semibold">TADASHI: </span>"${Utils.md(aiReply)}"`;
             if (statusEl) statusEl.innerHTML = '<span class="text-tertiary">TADASHI speaking...</span>';

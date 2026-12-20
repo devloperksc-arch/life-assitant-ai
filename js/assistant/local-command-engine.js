@@ -292,9 +292,11 @@
 
     let iso = null;
     let relativeKind = null;
+    let matchedSpan = null;
     const isoM = lower.match(/\b(\d{4}-\d{2}-\d{2})\b/);
     if (isoM) {
       iso = isoM[1];
+      matchedSpan = isoM[0];
     } else {
       const mFirst = lower.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/i);
       const dFirst = lower.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s+(\d{4}))?\b/i);
@@ -303,28 +305,33 @@
         const dy = Number(mFirst[2]);
         const yr = mFirst[3] ? Number(mFirst[3]) : _istParts().year;
         iso = `${yr}-${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`;
+        matchedSpan = mFirst[0];
       } else if (dFirst) {
         const dy = Number(dFirst[1]);
         const mo = monthMap[dFirst[2].toLowerCase()];
         const yr = dFirst[3] ? Number(dFirst[3]) : _istParts().year;
         iso = `${yr}-${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`;
+        matchedSpan = dFirst[0];
       } else if (/\b(today|aaj)\b/.test(lower)) {
         iso = todayIso();
         relativeKind = 'today';
+        matchedSpan = lower.match(/\b(today|aaj)\b/)[0];
       } else if (/\b(tomorrow|kal)\b/.test(lower)) {
         iso = tomorrowIso();
         relativeKind = 'tomorrow';
+        matchedSpan = lower.match(/\b(tomorrow|kal)\b/)[0];
       } else if (/\b(yesterday)\b/.test(lower)) {
         const yMeta = addDaysIso(todayIso(), -1);
         iso = yMeta ? yMeta.iso : null;
         relativeKind = 'yesterday';
+        matchedSpan = 'yesterday';
       }
     }
     if (!iso) return null;
     const meta = dateMetaForIso(iso);
     if (!meta) return { invalidDate: true, rawIso: iso };
     const weekdayConflict = Boolean(statedWeekday && statedWeekday !== meta.weekday);
-    return { iso, meta, statedWeekday, weekdayConflict, relativeKind };
+    return { iso, meta, statedWeekday, weekdayConflict, relativeKind, matchedSpan };
   }
 
   function buildDateAgendaResponse(db, parsedDate, mode = 'schedule') {
@@ -570,12 +577,20 @@
     return { greetingOnly: false, cleaned: cur };
   }
 
-  function cleanTaskTitleInput(rawTxt) {
+  function cleanTaskTitleInput(rawTxt, matchedSpan = null) {
     let t = String(rawTxt || '').trim();
     t = t.replace(/^(?:called|named|titled)\s+/i, '');
-    t = t.replace(/^(?:due|for|on)\s+(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/i, '').trim();
-    t = t.replace(/\s+(?:due|for|on)\s+(?:today|tomorrow|\d{4}-\d{2}-\d{2})$/i, '').trim();
-    t = t.replace(/\b(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/ig, '').replace(/\s{2,}/g, ' ').trim();
+    if (matchedSpan) {
+      const esc = matchedSpan.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const trailRe = new RegExp(`(?:\\s+(?:due|for|on))?\\s*${esc}$`, 'i');
+      const leadRe = new RegExp(`^(?:due|for|on)?\\s*${esc}(?:\\s+|$)`, 'i');
+      if (trailRe.test(t)) t = t.replace(trailRe, '');
+      else if (leadRe.test(t)) t = t.replace(leadRe, '');
+    } else {
+      t = t.replace(/\s+(?:due|for|on)\s+(?:today|tomorrow|\d{4}-\d{2}-\d{2})$/i, '').trim();
+      t = t.replace(/^(?:due|for|on)\s+(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b\s*/i, '').trim();
+    }
+    t = t.replace(/\s{2,}/g, ' ').trim();
     if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
       t = t.slice(1, -1).trim();
     }
@@ -1823,7 +1838,7 @@
         };
       }
       const deadline = (parsedTaskDate && !parsedTaskDate.invalidDate) ? parsedTaskDate.iso : null;
-      const cleanTitle = cleanTaskTitleInput(txt);
+      const cleanTitle = cleanTaskTitleInput(txt, parsedTaskDate && parsedTaskDate.matchedSpan);
       if (!cleanTitle) {
         return { handled: true, status: 'needs_clarification', needsClarification: true, domain: 'tasks', mode: 'clarify', reply: 'Please enter a clear task title before saving.' };
       }
